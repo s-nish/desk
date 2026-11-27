@@ -16,6 +16,7 @@ import {
 } from "../chat";
 import type { Agent, AgentSession, MenuItem, Project, TerminalTab } from "../types";
 import { isAcpAgent } from "../acp";
+import { CrewStrip, openChatTab } from "./CrewBoard";
 import { ToolLogo } from "./ToolLogo";
 import { Radial, useRadial, type RadialItem } from "./Radial";
 import { deleteConversation, renameConversation } from "../sessionActions";
@@ -128,7 +129,7 @@ function ChatTabs() {
     if (key.startsWith("c:")) {
       const chat = chats[key.slice(2)];
       if (!chat) return [];
-      return [{ key, title: chat.items.length || chat.saved ? chat.title : "New chat", icon: <ToolGlyph tool={chat.tool} size={12} />, busy: chatBusy(chat) ?? (chat.unread ? "unread" : null), close: () => closeChat(chat.id), menu: (at: { x: number; y: number }) => chatMenu(chat, at) }];
+      return [{ key, title: chat.items.length || chat.saved ? chat.title : "New chat", icon: chat.crew?.role === "lead" ? <Users size={12} className="crew-tab-icon" /> : <ToolGlyph tool={chat.tool} size={12} />, busy: chatBusy(chat) ?? (chat.unread ? "unread" : null), close: () => closeChat(chat.id), menu: (at: { x: number; y: number }) => chatMenu(chat, at) }];
     }
     const tab = tabs.find((t): t is TerminalTab => t.id === key.slice(2) && t.type === "terminal");
     if (!tab) return [];
@@ -203,7 +204,7 @@ function Conversation({ chat, project }: { chat: Chat; project: Project }) {
       <header className="chat-head">
         <div className="chat-head-title">
           <strong title={chat.title}>{empty ? "New chat" : chat.title}</strong>
-          <span className="chat-head-meta"><ToolGlyph tool={chat.tool} size={12} />{TOOL_LABEL[chat.tool]}{account && <span>· {account.name}</span>}<span>· {project.name}</span></span>
+          <span className="chat-head-meta"><ToolGlyph tool={chat.tool} size={12} />{TOOL_LABEL[chat.tool]}{account && <span>· {account.name}</span>}<span>· {project.name}</span><CrewBadge chat={chat} /></span>
         </div>
         <button className="icon-btn" aria-label="Chat actions" onClick={(e) => menu(e.currentTarget)}><Ellipsis size={15} /></button>
       </header>
@@ -216,9 +217,18 @@ function Conversation({ chat, project }: { chat: Chat; project: Project }) {
           {chat.status !== "idle" && <Working chat={chat} />}
         </div>
       </div>
+      {chat.crew?.role === "lead" && <CrewStrip leadId={chat.id} />}
       <Composer chat={chat} />
     </div>
   );
+}
+
+/** "Lead" on a crew lead, "Crew of …" on a member (which opens its lead). */
+function CrewBadge({ chat }: { chat: Chat }) {
+  const lead = useChats((s) => (chat.crew?.role === "member" ? s.chats[chat.crew.leadId] : undefined));
+  if (chat.crew?.role === "lead") return <span className="crew-badge" title="Plans and hands work to its crew; asks before changing anything itself"><Users size={11} />Lead · delegates</span>;
+  if (chat.crew?.role === "member") return <button className="crew-badge is-link" disabled={!lead} onClick={() => lead && openChatTab(lead.id)} title="Open its lead"><Users size={11} />Crew of {lead?.title ?? "a lead"}</button>;
+  return null;
 }
 
 function showDuration(chat: Chat, index: number) {
@@ -280,7 +290,7 @@ function CrewReport({ text }: { text: string }) {
   );
 }
 
-function Item({ item, chat }: { item: ChatItem; chat: Chat }) {
+export function Item({ item, chat }: { item: ChatItem; chat: Chat }) {
   switch (item.kind) {
     case "user":
       if (item.text.startsWith("<crew-report>")) return <CrewReport text={item.text} />;

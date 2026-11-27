@@ -100,6 +100,7 @@ export const ipc = {
   browserClose: () => invoke<void>("browser_close"),
   ghRun: (cwd: string, args: string[], config: string | null) => invoke<string>("gh_run", { cwd, args, config }),
   gitPush: (root: string, config: string | null) => invoke<void>("git_push", { root, config }),
+  gitBranchStat: (root: string, base: string) => invoke<[number, number, number]>("git_branch_stat", { root, base }),
   gitCommitsSince: (root: string, base: string) => invoke<string[]>("git_commits_since", { root, base }),
   ghPrWorktree: (root: string, number: number, config: string | null) => invoke<{ path: string; branch: string }>("gh_pr_worktree", { root, number, config }),
   gitTaskWorktree: (root: string, slug: string) => invoke<{ path: string; branch: string; base: string }>("git_task_worktree", { root, slug }),

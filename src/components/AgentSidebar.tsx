@@ -3,7 +3,7 @@
 // A live row opens where it lives, switching the view if it has to; a past
 // conversation opens in the view you're in.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Ellipsis, Users, ExternalLink, MessageSquarePlus, MessagesSquare, Pencil, Plus, Search, SquareTerminal, Trash2, X } from "lucide-react";
 import { TOOL_LABEL, projectTree, useDesk } from "../store";
 import { addProjectsFromDialog, closeTab, openTerminal, resumeSession } from "../actions";
@@ -13,6 +13,8 @@ import { chatBusy } from "../feedCore";
 import { ToolGlyph, shortTime, useExpanded } from "./Chat";
 import { ProjectRow, WorktreeRow, Connections, Accounts } from "./Sidebar";
 import { SidebarFooter } from "./SidebarFooter";
+import { StateIcon } from "./CrewBoard";
+import { peek, useCrewPeek, useCrews } from "../crew";
 import { openMenu } from "./Menu";
 import { ToolLogo } from "./ToolLogo";
 import { SandboxLogo } from "./SandboxLogo";
@@ -48,6 +50,8 @@ function useRows(project: Project, query: string): Row[] {
     }
     for (const c of Object.values(chats)) {
       if (c.projectId !== project.id || !c.items.length) continue;
+      // Crew members sit under their lead (CrewRows), not in their worktree's list.
+      if (c.crew?.role === "member") { if (c.sessionId) taken.add(c.sessionId); continue; }
       const past = sessions?.find((s) => s.tool === c.tool && s.id === c.sessionId);
       if (c.sessionId) taken.add(c.sessionId);
       out.push({ key: `c:${c.id}`, kind: "chat", title: c.title, tool: c.tool, updated: past?.updated ?? Date.now(), chat: c, session: past });
@@ -145,12 +149,33 @@ function ProjectAgents({ project, query }: { project: Project; query: string }) 
   const isActive = (r: Row) => (r.kind === "chat" ? chatMode && r.chat.id === activeChat : r.kind === "term" ? !chatMode && r.tab.id === activeTab : false);
   return (
     <div className="project-sessions agent-list">
-      {list.map((r) => <AgentRow key={r.key} row={r} project={project} active={isActive(r)} />)}
+      {list.map((r) => <Fragment key={r.key}>
+        <AgentRow row={r} project={project} active={isActive(r)} />
+        {r.kind === "chat" && r.chat.crew?.role === "lead" && <CrewRows leadId={r.chat.id} />}
+      </Fragment>)}
       {!query && hidden > 0 && <button className="chat-more" onClick={() => setAll(true)}>Show {hidden} more</button>}
       {!query && all && past.length > SHOWN && <button className="chat-more" onClick={() => setAll(false)}>Show less</button>}
       {!rows.length && !query && <p className="chat-none">No agents yet</p>}
     </div>
   );
+}
+
+/** A lead's crew, nested under its row: state, name, agent. A click peeks at the member. */
+function CrewRows({ leadId }: { leadId: string }) {
+  const members = useCrews((s) => s.crews[leadId]?.members);
+  const peeked = useCrewPeek((s) => s.chatId);
+  if (!members?.length) return null;
+  return <div className="crew-tree">
+    {members.map((m) => (
+      <div key={m.name} role="button" tabIndex={m.chatId ? 0 : -1} className={"chat-row agent-row crew-tree-row is-" + m.state + (peeked && peeked === m.chatId ? " is-active" : "")}
+        title={`${m.name} · ${TOOL_LABEL[m.tool]}\n${m.task.split("\n")[0]}`}
+        onClick={() => peek(m.chatId)} onKeyDown={(e) => e.key === "Enter" && peek(m.chatId)}>
+        <ToolGlyph tool={m.tool} />
+        <span className="chat-row-title">{m.name}</span>
+        {m.state === "waiting" ? <span className="chat-dot is-waiting" aria-label="Needs you" /> : <StateIcon state={m.state} size={11} />}
+      </div>
+    ))}
+  </div>;
 }
 
 /** Starts an agent in the view you're in: a chat, or a terminal tab. */
@@ -174,6 +199,9 @@ export function AgentSidebar() {
   const searchRef = useRef<HTMLInputElement>(null);
   const picker = useSandboxTerminalPicker();
   const q = query.trim().toLowerCase();
+  // Worktrees a crew member works in show under its lead, not as loose worktrees.
+  const crews = useCrews((s) => s.crews);
+  const crewWorktrees = useMemo(() => new Set(Object.values(crews).flatMap((c) => c.members.map((m) => m.projectId).filter(Boolean) as string[])), [crews]);
 
   useEffect(() => {
     loadAllSessions();
@@ -229,7 +257,7 @@ export function AgentSidebar() {
         </header>
         <div className="side-scroll">
           {tree.map(({ root, worktrees }) => {
-            const wts = worktrees.filter((w) => !q || matches(w) || matches(root));
+            const wts = worktrees.filter((w) => !crewWorktrees.has(w.id) && (!q || matches(w) || matches(root)));
             return (
               <div key={root.id} className={"project-group" + (wts.length ? " has-worktrees" : "")}>
                 <ProjectRow project={root} index={projects.indexOf(root)} />

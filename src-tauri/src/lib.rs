@@ -364,6 +364,10 @@ async fn git_worktree_add(root: String, branch: String, base: String) -> Result<
         .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn git_branch_stat(root: String, base: String) -> Result<(u32, u32, u32), String> {
+    tauri::async_runtime::spawn_blocking(move || git::branch_stat(&root, &base)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
 async fn git_commits_since(root: String, base: String) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || git::commits_since(&root, &base)).await.map_err(|e| e.to_string())?
 }
@@ -823,6 +827,7 @@ pub fn run() {
             desk_cli_reply,
             desk_cli_crew_file,
             desk_cli_env,
+            git_branch_stat,
             chat_write,
             chat_kill,
             chat_history,

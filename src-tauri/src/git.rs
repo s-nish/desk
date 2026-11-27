@@ -414,6 +414,23 @@ pub fn commits_since(root: &str, base: &str) -> Result<Vec<String>, String> {
     Ok(out.split('\u{1e}').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect())
 }
 
+/// What a worktree changed against `base`: files, added and deleted lines (commits and
+/// uncommitted edits together; untracked files count as files only).
+pub fn branch_stat(root: &str, base: &str) -> Result<(u32, u32, u32), String> {
+    let out = run(root, &["diff", "--numstat", base, "--"])?;
+    let (mut files, mut added, mut deleted) = (0u32, 0u32, 0u32);
+    for line in out.lines() {
+        let mut parts = line.split('\t');
+        let (a, d) = (parts.next().unwrap_or("-"), parts.next().unwrap_or("-"));
+        files += 1;
+        added += a.parse::<u32>().unwrap_or(0);
+        deleted += d.parse::<u32>().unwrap_or(0);
+    }
+    let untracked = run(root, &["ls-files", "--others", "--exclude-standard"])?;
+    files += untracked.lines().filter(|l| !l.is_empty()).count() as u32;
+    Ok((files, added, deleted))
+}
+
 /// Removes a worktree folder. Without `force`, git refuses when it has
 /// uncommitted or untracked files, and that refusal is passed on as is.
 pub fn remove_worktree(root: &str, path: &str, force: bool) -> Result<(), String> {

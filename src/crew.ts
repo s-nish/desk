@@ -29,6 +29,15 @@ const label = (tool: Agent) => TOOL_LABEL[tool];
 
 export const useCrews = create<{ crews: Record<string, Crew> }>(() => ({ crews: readSaved() }));
 
+/** The crew member shown in the board's peek, by chat id (the board shows the list when none). */
+export const useCrewPeek = create<{ chatId: string | null }>(() => ({ chatId: null }));
+
+/** Shows a crew member's chat beside whatever is on screen, without opening a tab. */
+export function peek(chatId: string | null) {
+  useCrewPeek.setState({ chatId });
+  if (chatId) useDesk.getState().setLayout({ filesOpen: true, panel: "crew" });
+}
+
 function readSaved(): Record<string, Crew> {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}") as Record<string, Crew>;
@@ -146,7 +155,10 @@ export function startCrew(setup: CrewSetup) {
   useChats.getState().patch(leadId, {
     crew: { role: "lead" },
     worktree: false,
-    title: `Crew: ${clip(setup.goal.split("\n")[0], 60)}`,
+    title: clip(setup.goal.split("\n")[0], 60),
+    // The lead plans and delegates: it asks before editing anything itself, and only
+    // `desk crew` runs without asking. Codex needs a writable sandbox to reach Desk.
+    mode: setup.lead.tool === "claude" ? "default" : setup.lead.tool === "codex" ? "workspace-write" : "",
     ...(account ? { accountId: account.id } : {}),
     ...(setup.lead.model ? { model: setup.lead.model } : {}),
     ...(setup.lead.effort ? { effort: setup.lead.effort } : {}),
