@@ -1,0 +1,131 @@
+#!/bin/bash
+# desk: talk to the Desk app from an agent running in it.
+#
+# Requests are small JSON files dropped in Desk's request folder; Desk picks them
+# up and answers in a .reply file next to them. Files (not a socket), so sandboxed
+# agents that may write that folder (Codex) can use it too.
+set -u
+
+home="${DESK_CLI_HOME:-$HOME/.desk}"
+req="$home/requests"
+
+usage() {
+  cat <<'EOF'
+desk: control the Desk app
+
+Crew (only in a chat Desk started as a crew lead):
+  desk crew agents                    Agents and accounts your crew may use, with usage left
+  desk crew spawn --name <name> --agent <agent> [--account <name>] [--model <id>]
+                  [--effort <level>] [--readonly] -- "<task>"
+                                      Start a crew member on its own branch. Returns at once;
+                                      Desk messages you when crew finish or need the user.
+  desk crew send <name> -- "<message>"   Follow-up for a crew member (queued if it's busy)
+  desk crew list                      Every crew member: agent, status, branch, changes
+  desk crew read <name> [--full]      Its last answer, or (--full) a file with the whole chat
+  desk crew stop <name>               Stop its current turn
+  desk crew report "<one line>"       Your status line for the user (board, notch, phone)
+
+The task can also come on stdin: echo "task" | desk crew spawn --name x --agent codex
+EOF
+}
+
+die() { printf 'desk: %s\n' "$1" >&2; exit 1; }
+
+# A JSON string: backslashes and quotes escaped, newlines kept as \n, other control characters dropped.
+jstr() {
+  local s
+  s=$(printf '%s' "$1" | LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | LC_ALL=C awk 'NR>1{printf "\\n"} {printf "%s",$0}')
+  printf '"%s"' "$s"
+}
+
+send() {
+  [ -d "$req" ] || die "Desk isn't running (no $req). Open Desk and try again."
+  local id="r$$-$RANDOM$RANDOM"
+  printf '%s\n' "$1" > "$req/.$id.tmp" || die "couldn't write to $req"
+  mv "$req/.$id.tmp" "$req/$id.json"
+  local i
+  for i in $(seq 1 150); do
+    if [ -f "$req/$id.reply" ]; then
+      local out
+      out=$(cat "$req/$id.reply")
+      rm -f "$req/$id.reply"
+      case "$out" in
+        ok:*) printf '%s\n' "${out#ok:}"; exit 0 ;;
+        *) printf 'desk: %s\n' "${out#error:}" >&2; exit 1 ;;
+      esac
+    fi
+    sleep 0.1
+  done
+  rm -f "$req/$id.json"
+  die "Desk didn't answer. Is it open?"
+}
+
+token() { jstr "$DESK_CREW_TOKEN"; }
+
+# Text after "--", or stdin when none was given and stdin isn't a terminal.
+rest_or_stdin() {
+  if [ -n "$1" ]; then printf '%s' "$1"; elif [ ! -t 0 ]; then cat; fi
+}
+
+crew() {
+  local sub="${1:-}"
+  [ $# -gt 0 ] && shift
+  case "$sub" in ""|-h|--help|help) ;; *)
+    [ -n "${DESK_CREW_TOKEN:-}" ] || die "only a crew lead can run desk crew (start one with + Crew in Desk)" ;;
+  esac
+  case "$sub" in
+    agents) send "{\"cmd\":\"crew\",\"action\":\"agents\",\"token\":$(token)}" ;;
+    list|ls) send "{\"cmd\":\"crew\",\"action\":\"list\",\"token\":$(token)}" ;;
+    spawn|start)
+      local name="" agent="" account="" model="" effort="" readonly=false text=""
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --name) name="${2:-}"; shift 2 ;;
+          --agent) agent="${2:-}"; shift 2 ;;
+          --account) account="${2:-}"; shift 2 ;;
+          --model) model="${2:-}"; shift 2 ;;
+          --effort) effort="${2:-}"; shift 2 ;;
+          --readonly|--read-only) readonly=true; shift ;;
+          --) shift; text="$*"; break ;;
+          *) die "unknown option $1 (see desk --help)" ;;
+        esac
+      done
+      [ -n "$name" ] || die "give it a short --name, like fix-form"
+      [ -n "$agent" ] || die "pick an --agent (desk crew agents lists them)"
+      text=$(rest_or_stdin "$text")
+      [ -n "$text" ] || die "what should it do? desk crew spawn … -- \"<task>\""
+      send "{\"cmd\":\"crew\",\"action\":\"spawn\",\"token\":$(token),\"name\":$(jstr "$name"),\"agent\":$(jstr "$agent"),\"account\":$(jstr "$account"),\"model\":$(jstr "$model"),\"effort\":$(jstr "$effort"),\"readonly\":$readonly,\"text\":$(jstr "$text")}"
+      ;;
+    send|tell)
+      local name="${1:-}" text=""
+      [ -n "$name" ] || die "which crew member? desk crew send <name> -- \"<message>\""
+      shift
+      [ "${1:-}" = "--" ] && shift
+      text=$(rest_or_stdin "$*")
+      [ -n "$text" ] || die "what should it do next?"
+      send "{\"cmd\":\"crew\",\"action\":\"send\",\"token\":$(token),\"name\":$(jstr "$name"),\"text\":$(jstr "$text")}"
+      ;;
+    read)
+      local name="${1:-}" full=false
+      [ -n "$name" ] || die "which crew member? desk crew read <name>"
+      [ "${2:-}" = "--full" ] && full=true
+      send "{\"cmd\":\"crew\",\"action\":\"read\",\"token\":$(token),\"name\":$(jstr "$name"),\"full\":$full}"
+      ;;
+    stop)
+      [ -n "${1:-}" ] || die "which crew member? desk crew stop <name>"
+      send "{\"cmd\":\"crew\",\"action\":\"stop\",\"token\":$(token),\"name\":$(jstr "$1")}"
+      ;;
+    report|status)
+      [ -n "${1:-}" ] || die "say it in one line: desk crew report \"…\""
+      send "{\"cmd\":\"crew\",\"action\":\"report\",\"token\":$(token),\"text\":$(jstr "$*")}"
+      ;;
+    ""|-h|--help|help) usage ;;
+    *) die "unknown crew command '$sub' (see desk --help)" ;;
+  esac
+}
+
+case "${1:-}" in
+  crew) shift; crew "$@" ;;
+  ""|-h|--help|help) usage ;;
+  *) die "unknown command '$1' (see desk --help)" ;;
+esac

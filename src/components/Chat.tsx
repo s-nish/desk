@@ -1,7 +1,7 @@
 import { Markdown as SharedMarkdown } from "../markdown";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowUp, GitBranch, Pencil, Trash2, FileText, Image as ImageIcon, Paperclip, Check, ChevronDown, ChevronRight, Ellipsis, Gauge, LoaderCircle, Plus, Server, Slash, Square, SquareTerminal, UserRound, X } from "lucide-react";
+import { ArrowUp, GitBranch, Pencil, Trash2, FileText, Image as ImageIcon, Paperclip, Check, ChevronDown, ChevronRight, Ellipsis, Gauge, LoaderCircle, Plus, Server, Slash, Square, SquareTerminal, UserRound, Users, X } from "lucide-react";
 import { AGENTS, TOOL_LABEL, TOOL_SHORT, useDesk } from "../store";
 import { closeTab, openTerminal } from "../actions";
 import { TerminalPane, cleanTitle } from "./Workspace";
@@ -266,9 +266,24 @@ function Working({ chat }: { chat: Chat }) {
   return <p className="chat-working"><LoaderCircle size={13} className={waiting ? "" : "is-spinning"} />{waiting ? "Waiting for your answer" : chat.status === "starting" ? "Starting…" : `Working${seconds > 1 ? ` · ${clock(seconds)}` : "…"}`}</p>;
 }
 
+/** Desk's message to a crew lead: a one-line summary that opens to the details. */
+function CrewReport({ text }: { text: string }) {
+  const body = text.replace(/^<crew-report>\n?/, "").replace(/\n?<\/crew-report>\s*$/, "");
+  const heads = [...body.matchAll(/^## (\S+) \(([^)]+)\) (\w+)/gm)].map((m) => `${m[1]} ${m[3]}`);
+  const tally = body.match(/^Crew: (.+?)\./m)?.[1];
+  const summary = heads.length ? heads.join(" · ") : body.split("\n")[0];
+  return (
+    <details className="crew-report">
+      <summary><Users size={12} /><span>{summary}</span>{tally && <small>{tally}</small>}</summary>
+      <Markdown text={body} />
+    </details>
+  );
+}
+
 function Item({ item, chat }: { item: ChatItem; chat: Chat }) {
   switch (item.kind) {
     case "user":
+      if (item.text.startsWith("<crew-report>")) return <CrewReport text={item.text} />;
       return (
         <div className="chat-user">
           {item.attachments && <div className="chat-attachments is-sent">{item.attachments.map((a, i) => <AttachmentChip key={a.path || i} attachment={a} />)}</div>}

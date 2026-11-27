@@ -75,7 +75,15 @@ impl ChatManager {
         // Arguments go through "$@", so nothing is quoted or parsed by the shell.
         let mut cmd = Command::new(&shell);
         // A folder to put first on PATH (desk-sandbox) goes on after rc files set PATH.
-        let prepend = opts.env.remove("DESK_PATH_PREPEND");
+        let mut prepend = opts.env.remove("DESK_PATH_PREPEND");
+        // The `desk` command (crews and such) is on every agent's PATH.
+        if let Some(cli) = crate::deskcli::bin() {
+            let cli = cli.to_string_lossy();
+            prepend = Some(match prepend {
+                Some(p) if !p.is_empty() => format!("{p}:{cli}"),
+                _ => cli.into_owned(),
+            });
+        }
         cmd.arg("-l").arg("-i").arg("-c").arg("[ -n \"${DESK_PATH_PREPEND:-}\" ] && PATH=\"$DESK_PATH_PREPEND:$PATH\" && export PATH; exec env \"$@\"").arg("desk");
         for key in &opts.unset {
             cmd.arg("-u").arg(key);
@@ -94,6 +102,9 @@ impl ChatManager {
         cmd.env("NO_COLOR", "1").env("TERM", "dumb").env("SHELL", &shell);
         if let Some(dir) = &prepend {
             cmd.env("DESK_PATH_PREPEND", dir);
+        }
+        for (key, value) in crate::deskcli::env() {
+            cmd.env(key, value);
         }
         for (key, value) in &secrets {
             cmd.env(key, value);

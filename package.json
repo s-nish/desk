@@ -25,7 +25,8 @@
     "test:agent-setup": "node tests/agent-setup.mjs",
     "test:sidebar": "node tests/sidebar.mjs",
     "test:browser-ui": "node tests/browser-ui.mjs",
-    "test:remote": "node tests/remote.mjs"
+    "test:remote": "node tests/remote.mjs",
+    "test:crew": "node tests/crew.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

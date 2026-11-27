@@ -120,7 +120,20 @@ export interface Chat {
   remote?: { cwd: string; branch: string; base: string } | null;
   /** In a sandbox: the runner's id for the agent, while one runs. */
   runId?: string | null;
+  /** Part of a crew: its lead, or a member started by one (see crew.ts). */
+  crew?: { role: "lead" } | { role: "member"; leadId: string; name: string };
 }
+
+/** What a chat's agent gets on top of the usual, filled in by crew.ts (kept out of here to
+ *  avoid an import cycle). Instructions go in --append-system-prompt, Codex's
+ *  developer_instructions, or an ACP first-prompt tag. */
+export const chatExtras = {
+  env: (_chat: Chat): Record<string, string> => ({}),
+  instructions: (_chat: Chat): string => "",
+  claudeArgs: (_chat: Chat): string[] => [],
+  /** Folders Codex's sandbox may also write (Desk's request folder for `desk crew`). */
+  writableRoots: async (_chat: Chat): Promise<string[]> => [],
+};
 
 export interface QueuedMessage { id: string; text: string; attachments: Attachment[] }
 
@@ -348,6 +361,35 @@ const seed = (account: Account | undefined) => ({ model: account?.model ?? "", e
 const untrusted = (chat: Chat) => untrustedPath(chat.cwd) || !!desk().projects.find((p) => p.id === chat.projectId)?.untrusted;
 
 /** Ends the chat's agent process, if any, so its next message starts it again (same conversation). */
+/** A chat started by Desk rather than by you (a crew member): added without taking the
+ *  screen or a tab. It opens in a tab when you click it on the board or in the sidebar. */
+export function newBackgroundChat(projectId: string, tool: Agent, account: Account, opts: Partial<Chat> = {}) {
+  const project = desk().projects.find((p) => p.id === projectId);
+  if (!project) return null;
+  const chat: Chat = {
+    id: uid(),
+    projectId,
+    tool,
+    accountId: account.id,
+    cwd: project.path,
+    sessionId: tool === "claude" ? uid() : null,
+    saved: false,
+    title: "New chat",
+    items: [],
+    status: "idle",
+    proc: null,
+    mode: defaultMode(tool, project),
+    ...seed(account),
+    truncated: false,
+    loading: false,
+    startedAt: null,
+    lastTurnMs: null,
+    ...opts,
+  };
+  useChats.setState((s) => ({ chats: { ...s.chats, [chat.id]: chat } }));
+  return chat.id;
+}
+
 export function restartAgent(chatId: string) {
   const chat = chats().chats[chatId];
   if (!chat) return;
@@ -436,6 +478,7 @@ function accountFor(chat: Chat) {
   const project = s.projects.find((p) => p.id === chat.projectId);
   const account = s.accounts.find((a) => a.id === chat.accountId) ?? projectAccount(s.accounts, project, chat.tool);
   const { env, unset } = sessionEnv(s.accounts, project, { [chat.tool]: account });
+  Object.assign(env, chatExtras.env(chat));
   return { account, env, unset };
 }
 
@@ -532,7 +575,8 @@ function finishTurn(chatId: string) {
   }));
   const chat = chats().chats[chatId];
   const project = desk().projects.find((p) => p.id === chat?.projectId);
-  if (chat && !chat.stopping) alertChat(chat, "Finished");
+  // Crew members report to their lead instead; only what needs you (approvals) alerts.
+  if (chat && !chat.stopping && chat.crew?.role !== "member") alertChat(chat, "Finished");
   if (project) setTimeout(() => void loadSessions(project), 800);
   setTimeout(() => void refreshLimits(), 1500);
   // Queued messages go out one per turn. Stopping pauses the queue until you send again.
@@ -666,7 +710,8 @@ async function startClaude(chatId: string) {
     ...(chat.effort ? ["--effort", chat.effort] : []),
     // Questions come as plain text instead; the chat has no card for answering them.
     "--disallowedTools", "AskUserQuestion",
-    ...(bridge ? ["--append-system-prompt", bridge.instructions] : []),
+    ...appendPrompt([bridge?.instructions, chatExtras.instructions(chat)]),
+    ...chatExtras.claudeArgs(chat),
     ...claudeMcpArgs(mcp),
     ...(state === "resumable" ? ["--resume", sessionId] : ["--session-id", sessionId]),
   ];
@@ -970,6 +1015,23 @@ function describeInput(input: unknown) {
   }
 }
 
+/** Claude Code takes one --append-system-prompt; join what each part needs. */
+function appendPrompt(parts: (string | undefined)[]) {
+  const text = parts.filter(Boolean).join("\n\n");
+  return text ? ["--append-system-prompt", text] : [];
+}
+
+/** A crew lead's instructions, and room to write Desk's request folder from Codex's sandbox.
+ *  A sandbox bridge sets writable_roots itself, so the lead's folder is left out then. */
+async function codexExtraArgs(chat: Chat, bridged: boolean) {
+  const text = chatExtras.instructions(chat);
+  const roots = bridged || chat.mode === "read-only" || chat.mode === "danger-full-access" ? [] : await chatExtras.writableRoots(chat);
+  return [
+    ...(text ? ["-c", `developer_instructions=${JSON.stringify(text)}`] : []),
+    ...(roots.length ? ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`] : []),
+  ];
+}
+
 // Codex
 
 async function runCodex(chatId: string, text: string, attachments: Attachment[] = []) {
@@ -981,7 +1043,7 @@ async function runCodex(chatId: string, text: string, attachments: Attachment[] 
   if (bridge) Object.assign(env, bridge.env);
   const access = chat.mode === "danger-full-access" ? ["--dangerously-bypass-approvals-and-sandbox"] : ["-c", `sandbox_mode="${chat.mode === "read-only" ? "read-only" : "workspace-write"}"`];
   const images = attachments.filter((a) => a.image).map((a) => `--image=${a.path}`);
-  const common = ["--json", "--skip-git-repo-check", ...access, ...(chat.model ? ["-m", chat.model] : []), ...(chat.effort ? ["-c", `model_reasoning_effort="${chat.effort}"`] : []), ...codexMcpArgs(mcp), ...(bridge ? codexBridgeArgs(bridge, chat.mode) : []), ...images];
+  const common = ["--json", "--skip-git-repo-check", ...access, ...(chat.model ? ["-m", chat.model] : []), ...(chat.effort ? ["-c", `model_reasoning_effort="${chat.effort}"`] : []), ...codexMcpArgs(mcp), ...(bridge ? codexBridgeArgs(bridge, chat.mode) : []), ...(await codexExtraArgs(chat, !!bridge)), ...images];
   text = withFiles(text, attachments, false) || "See the attached image.";
   const args = chat.sessionId
     ? ["codex", "exec", "resume", ...common, "--", chat.sessionId, text]
@@ -1324,7 +1386,12 @@ async function sendAcp(chatId: string, text: string, attachments: Attachment[] =
   let body = withFiles(text, attachments, !images.length) || "See the attached image.";
   // ACP agents have no flag for extra instructions; the first prompt carries them.
   const bridge = bridgeOf(chatId);
-  if (bridge && !told.has(conn)) { told.add(conn); body = `<desk-sandbox>${bridge.instructions}</desk-sandbox>\n\n${body}`; }
+  if (!told.has(conn)) {
+    told.add(conn);
+    if (bridge) body = `<desk-sandbox>${bridge.instructions}</desk-sandbox>\n\n${body}`;
+    const extra = chatExtras.instructions(chat);
+    if (extra) body = `<desk>${extra}</desk>\n\n${body}`;
+  }
   folds.set(chatId, newFold(uid()));
   chats().patch(chatId, { status: "running" });
   rememberAcp(chatId, text);

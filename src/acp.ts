@@ -137,7 +137,7 @@ export function foldUpdate<T extends { id: string; kind: string }>(items: T[], u
   switch (update?.sessionUpdate) {
     case "user_message_chunk": {
       if (!fold.replay) return items;
-      const text = contentText(update.content);
+      const text = stripDeskTags(contentText(update.content));
       if (fold.last !== "user") { fold.n++; fold.segment = 0; }
       fold.last = "user";
       const id = `u:${fold.turn}:${fold.n}`;
@@ -303,3 +303,6 @@ export function startError(tool: AcpAgent, label: string, error: unknown): strin
   }
   return `${label} couldn't start: ${message}`;
 }
+
+/** Instructions Desk put at the top of a first prompt (`<desk>…</desk>`, `<desk-sandbox>…</desk-sandbox>`), hidden when it's replayed. */
+export const stripDeskTags = (text: string) => text.replace(/^(?:\s*<(desk|desk-sandbox)>[\s\S]*?<\/\1>\s*)+/, "");

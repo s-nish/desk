@@ -139,6 +139,7 @@ export type Modal =
   | { kind: "ssh"; id: string | null; from?: "settings" }
   | { kind: "diff"; root: string; path: string; staged: boolean }
   | { kind: "worktree"; projectId: string }
+  | { kind: "crew"; projectId: string }
   | { kind: "createPr"; root: string; projectId: string; branch: string; base: string }
   | { kind: "addAccount"; tool: AccountKind }
   | { kind: "signin"; accountId: string }

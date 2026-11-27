@@ -6,6 +6,7 @@ import { disposeTerminal, mountTerminal, setTerminalVisible } from "../terminals
 import { errorText, ipc } from "../ipc";
 import { Review } from "./Review";
 import { WorktreeDialog } from "./Worktrees";
+import { CrewSetup } from "./CrewSetup";
 import { CreatePrDialog } from "./GitHub";
 import { SettingsPage } from "./Settings";
 import type { AccountKind } from "../types";
@@ -19,6 +20,8 @@ export function ModalLayer() {
       return <Shell title="Review changes" wide review><Review root={modal.root} path={modal.path} staged={modal.staged} /></Shell>;
     case "worktree":
       return <WorktreeDialog projectId={modal.projectId} />;
+    case "crew":
+      return <CrewSetup projectId={modal.projectId} />;
     case "createPr":
       return <CreatePrDialog root={modal.root} branch={modal.branch} base={modal.base} />;
     case "settings":

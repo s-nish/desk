@@ -6,6 +6,7 @@ mod limits;
 mod bridge;
 mod browser;
 mod chat;
+mod deskcli;
 mod pty;
 mod search;
 mod sessions;
@@ -745,6 +746,21 @@ fn notch_resize(app: AppHandle, width: f64, height: f64) {
 }
 
 #[tauri::command]
+fn desk_cli_reply(id: String, text: String) -> Result<(), String> {
+    deskcli::reply(&id, &text)
+}
+
+#[tauri::command]
+fn desk_cli_crew_file(lead: String, name: String, text: String) -> Result<String, String> {
+    deskcli::crew_file(&lead, &name, &text)
+}
+
+#[tauri::command]
+fn desk_cli_env() -> std::collections::HashMap<String, String> {
+    deskcli::env().into_iter().collect()
+}
+
+#[tauri::command]
 fn notch_focus(app: AppHandle, focus: bool) {
     notch::focus(&app, focus);
 }
@@ -783,6 +799,10 @@ pub fn run() {
             if let Err(e) = tray::create(app.handle()) {
                 eprintln!("Couldn't add the menu bar icon: {e}");
             }
+            // And the `desk` command.
+            if let Err(e) = deskcli::start(app.handle()) {
+                eprintln!("Couldn't set up the desk command: {e}");
+            }
             // So is the notch.
             if let Err(e) = notch::create(app.handle()) {
                 eprintln!("Couldn't add the notch: {e}");
@@ -800,6 +820,9 @@ pub fn run() {
             pty_kill,
             pty_set_background,
             chat_spawn,
+            desk_cli_reply,
+            desk_cli_crew_file,
+            desk_cli_env,
             chat_write,
             chat_kill,
             chat_history,

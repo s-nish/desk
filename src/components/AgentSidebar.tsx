@@ -4,7 +4,7 @@
 // conversation opens in the view you're in.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Ellipsis, ExternalLink, MessageSquarePlus, MessagesSquare, Pencil, Plus, Search, SquareTerminal, Trash2, X } from "lucide-react";
+import { ChevronDown, Ellipsis, Users, ExternalLink, MessageSquarePlus, MessagesSquare, Pencil, Plus, Search, SquareTerminal, Trash2, X } from "lucide-react";
 import { TOOL_LABEL, projectTree, useDesk } from "../store";
 import { addProjectsFromDialog, closeTab, openTerminal, resumeSession } from "../actions";
 import { deleteConversation, renameConversation, type Target } from "../sessionActions";
@@ -115,6 +115,7 @@ function AgentRow({ row, project, active }: { row: Row; project: Project; active
     >
       <ToolGlyph tool={row.tool} />
       <span className="chat-row-title">{row.title}</span>
+      {row.kind === "chat" && row.chat.crew?.role === "lead" && <span className="agent-row-where crew-lead-mark" aria-label="Crew lead" title="Leads a crew"><Users size={11} /></span>}
       {sandbox && <span className="agent-row-where" aria-label={`In ${sandbox.name}`} title={`Runs in ${sandbox.name}`}><SandboxLogo provider={sandbox.provider} size={11} /></span>}
       {where && <span className="agent-row-where" aria-label={where}>{row.kind === "chat" ? <MessagesSquare size={11} /> : <SquareTerminal size={11} />}</span>}
       {state ? <span className={"chat-dot is-" + state} aria-label={state === "waiting" ? "Waiting for you" : state === "running" ? "Working" : "New"} /> : row.kind === "past" ? <span className="chat-row-time">{shortTime(row.updated)}</span> : null}
@@ -210,6 +211,11 @@ export function AgentSidebar() {
           <button className="chat-side-action" onClick={() => start()} title={chatMode ? "New chat in this project" : "New Claude Code tab in this project"}><MessageSquarePlus size={15} /><span>New agent</span><kbd>{chatMode ? "⌘N" : "⌘D"}</kbd></button>
           <button className="icon-btn agent-side-pick" aria-label="Choose an agent" title="Choose an agent" onClick={(e) => start(e.currentTarget)}><ChevronDown size={14} /></button>
         </div>
+        <button className="chat-side-action crew-side-action" title="A lead agent splits a goal across a crew of agents" onClick={() => {
+          const id = activeProjectId ?? tree[0]?.root.id;
+          if (!id) return void addProjectsFromDialog();
+          useDesk.getState().setModal({ kind: "crew", projectId: id });
+        }}><Users size={15} /><span>New crew</span><kbd>⇧⌘D</kbd></button>
         <label className="chat-side-search">
           <Search size={14} />
           <input ref={searchRef} aria-label="Search projects and agents" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQuery("")} />

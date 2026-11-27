@@ -117,7 +117,7 @@ export interface Layout {
   claudeOpen: boolean;
   codexOpen: boolean;
   sshOpen: boolean;
-  panel: "files" | "search" | "git" | "github" | "sessions";
+  panel: "files" | "search" | "git" | "github" | "sessions" | "crew";
   splitRatio: number;
   /** Split side by side ("row") or stacked ("column"). */
   splitDir: "row" | "column";

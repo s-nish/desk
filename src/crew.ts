@@ -1,0 +1,458 @@
+// Crews: a lead chat (any agent) starts and steers other chats, its crew, with the
+// `desk crew` shell command (src-tauri/resources/desk-cli, requests over the file
+// drop in deskcli.rs). Desk does the work here, in the main window:
+//
+//  - spawn makes a background chat in its own worktree and sends it the task;
+//  - crew that finish or fail are batched into one <crew-report> message that wakes
+//    the lead through the chat queue, so the lead never polls or idles on tokens;
+//  - only the lead's process gets DESK_CREW_TOKEN, and every request must carry it.
+//
+// The pure part (states, report text, instructions) is crewCore.ts.
+
+import { create } from "zustand";
+import { invoke } from "@tauri-apps/api/core";
+import { chatExtras, enqueue, newBackgroundChat, newChat, send, sendNext, stop, useChats, type Chat } from "./chat";
+import { AGENTS, TOOL_LABEL, limitKey, projectAccount, uid, useDesk } from "./store";
+import { rootProject } from "./actions";
+import { ipc } from "./ipc";
+import {
+  MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, lastAnswer, leadInstructions, listText, memberMode, reportText, settled, startable, stateOf,
+  type Crew, type CrewMember, type CrewPermission, type MemberView,
+} from "./crewCore";
+import type { Account, Agent } from "./types";
+
+export type { Crew, CrewMember, CrewPermission } from "./crewCore";
+
+const STORE_KEY = "desk-crews";
+const label = (tool: Agent) => TOOL_LABEL[tool];
+
+export const useCrews = create<{ crews: Record<string, Crew> }>(() => ({ crews: readSaved() }));
+
+function readSaved(): Record<string, Crew> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}") as Record<string, Crew>;
+    // Chats don't outlive Desk, so nothing from last time is running now. Leads are found
+    // again by their session when reopened (bind); until then they have no chat.
+    for (const crew of Object.values(saved)) {
+      crew.token = "";
+      for (const m of crew.members) if (busy(m.state)) m.state = "interrupted";
+      for (const m of crew.members) m.chatId = null;
+    }
+    return Object.fromEntries(Object.values(saved).map((c) => [`saved:${c.leadTool}:${c.leadSession}`, { ...c, leadId: `saved:${c.leadTool}:${c.leadSession}` }]));
+  } catch {
+    return {};
+  }
+}
+
+const crews = () => useCrews.getState().crews;
+const chats = () => useChats.getState().chats;
+const desk = () => useDesk.getState();
+
+function patchCrew(leadId: string, fn: (c: Crew) => Partial<Crew>) {
+  useCrews.setState((s) => {
+    const crew = s.crews[leadId];
+    return crew ? { crews: { ...s.crews, [leadId]: { ...crew, ...fn(crew) } } } : s;
+  });
+}
+
+function patchMember(leadId: string, name: string, patch: Partial<CrewMember>) {
+  patchCrew(leadId, (c) => ({ members: c.members.map((m) => (m.name === name ? { ...m, ...patch, updatedAt: Date.now() } : m)) }));
+}
+
+const newToken = () => `${uid()}${uid()}`.replace(/-/g, "");
+
+/** The crew a chat leads, if any. */
+export function crewOf(leadId: string | null | undefined): Crew | undefined {
+  return leadId ? crews()[leadId] : undefined;
+}
+
+// What the lead's agent gets
+
+let cliHome: Promise<string | null> | null = null;
+const deskCliHome = () => (cliHome ??= invoke<Record<string, string>>("desk_cli_env").then((e) => e?.DESK_CLI_HOME ?? null, () => null));
+
+chatExtras.env = (chat: Chat): Record<string, string> => {
+  const crew = chat.crew?.role === "lead" ? crews()[chat.id] : undefined;
+  return crew?.token ? { DESK_CREW_TOKEN: crew.token } : {};
+};
+chatExtras.instructions = (chat: Chat) => {
+  const crew = chat.crew?.role === "lead" ? crews()[chat.id] : undefined;
+  return crew ? leadInstructions({ maxParallel: crew.maxParallel, permission: crew.permission, agents: agentsText(crew, true) }) : "";
+};
+// The lead runs `desk crew` without asking each time; everything else asks as usual.
+chatExtras.claudeArgs = (chat: Chat) => (chat.crew?.role === "lead" ? ["--allowedTools", "Bash(desk crew:*)", "Bash(desk --help)"] : []);
+chatExtras.writableRoots = async (chat: Chat) => {
+  if (chat.crew?.role !== "lead") return [];
+  const home = await deskCliHome();
+  return home ? [`${home}/requests`] : [];
+};
+
+// Accounts the crew may use
+
+function crewAccounts(crew: Crew): Account[] {
+  const all = desk().accounts.filter((a) => (AGENTS as string[]).includes(a.kind));
+  return crew.allowed.length ? all.filter((a) => crew.allowed.includes(a.id)) : all;
+}
+
+/** Percent of the 5-hour window left, where Desk knows it. */
+function headroom(a: Account): number | null {
+  const l = desk().limits[limitKey(a.kind, a.dir)];
+  return l?.session ? Math.max(0, 100 - l.session.used) : null;
+}
+
+function agentsText(crew: Crew, short = false) {
+  const list = crewAccounts(crew);
+  if (!list.length) return "none (add accounts in Desk)";
+  return list.map((a) => {
+    const left = headroom(a);
+    const usage = left == null ? "" : ` (${Math.round(left)}% of 5h limit left)`;
+    return short ? `${a.kind}/${a.name}${usage}` : `${a.kind.padEnd(9)} --account ${JSON.stringify(a.name)}${usage}`;
+  }).join(short ? ", " : "\n");
+}
+
+/** The account for a new crew member: the one named, else the allowed one with most room. */
+function pickAccount(crew: Crew, agent: Agent, wanted: string): Account | string {
+  const list = crewAccounts(crew).filter((a) => a.kind === agent);
+  if (!list.length) return `No ${label(agent)} account is allowed for this crew. desk crew agents lists them.`;
+  if (wanted) {
+    const w = wanted.toLowerCase();
+    return list.find((a) => a.id === wanted || a.name.toLowerCase() === w) ?? `No ${label(agent)} account called "${wanted}". desk crew agents lists them.`;
+  }
+  return [...list].sort((a, b) => (headroom(b) ?? 50) - (headroom(a) ?? 50))[0];
+}
+
+// Starting a crew
+
+export interface CrewSetup {
+  projectId: string;
+  lead: { tool: Agent; accountId: string; model: string; effort: string };
+  allowed: string[];
+  maxParallel: number;
+  permission: CrewPermission;
+  goal: string;
+}
+
+/** Opens the lead's chat (on screen) and gives it the goal. */
+export function startCrew(setup: CrewSetup) {
+  const project = desk().projects.find((p) => p.id === setup.projectId);
+  if (!project) return null;
+  const root = rootProject(project);
+  const leadId = newChat(root.id, setup.lead.tool);
+  if (!leadId) return null;
+  const account = desk().accounts.find((a) => a.id === setup.lead.accountId);
+  useChats.getState().patch(leadId, {
+    crew: { role: "lead" },
+    worktree: false,
+    title: `Crew: ${clip(setup.goal.split("\n")[0], 60)}`,
+    ...(account ? { accountId: account.id } : {}),
+    ...(setup.lead.model ? { model: setup.lead.model } : {}),
+    ...(setup.lead.effort ? { effort: setup.lead.effort } : {}),
+  });
+  const chat = chats()[leadId];
+  const crew: Crew = {
+    leadId,
+    token: newToken(),
+    projectId: root.id,
+    allowed: setup.allowed,
+    maxParallel: Math.min(MAX_PARALLEL, Math.max(1, setup.maxParallel)),
+    permission: setup.permission,
+    members: [],
+    status: "Planning…",
+    leadTool: setup.lead.tool,
+    leadSession: chat?.sessionId ?? null,
+    createdAt: Date.now(),
+  };
+  useCrews.setState((s) => ({ crews: { ...s.crews, [leadId]: crew } }));
+  // The board sits beside the lead.
+  desk().setLayout({ filesOpen: true, panel: "crew" });
+  void send(leadId, setup.goal);
+  return leadId;
+}
+
+// Requests from `desk crew`
+
+type Answer = { ok: boolean; text: string };
+const ok = (text: string): Answer => ({ ok: true, text });
+const no = (text: string): Answer => ({ ok: false, text });
+
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+export async function handleCrewRequest(req: Record<string, unknown>): Promise<Answer> {
+  const token = str(req.token);
+  const crew = token ? Object.values(crews()).find((c) => c.token && c.token === token) : undefined;
+  if (!crew) return no("This chat isn't a crew lead (or its crew was closed).");
+  const lead = chats()[crew.leadId];
+  if (!lead) return no("The lead's chat is closed.");
+  switch (req.action) {
+    case "agents":
+      return ok(`Agents your crew may use (pass --agent and --account):\n${agentsText(crew)}\nAt most ${crew.maxParallel} crew run at once.`);
+    case "list":
+      return ok(listText(await views(crew), label));
+    case "spawn":
+      return spawn(crew, req);
+    case "send": {
+      const m = crew.members.find((x) => x.name === cleanName(str(req.name)));
+      if (!m) return no(`No crew member called "${str(req.name)}". desk crew list shows them.`);
+      const text = str(req.text).trim();
+      if (!text) return no("Nothing to send.");
+      return followUp(crew, m, text);
+    }
+    case "read": {
+      const m = crew.members.find((x) => x.name === cleanName(str(req.name)));
+      if (!m) return no(`No crew member called "${str(req.name)}".`);
+      const chat = m.chatId ? chats()[m.chatId] : undefined;
+      if (!chat) return ok(m.state === "queued" ? `${m.name} hasn't started yet.` : `${m.name}'s chat isn't open (Desk restarted). desk crew send resumes it.`);
+      if (req.full) {
+        const path = await invoke<string>("desk_cli_crew_file", { lead: crew.leadId.replace(/[^A-Za-z0-9-]/g, "-").slice(0, 64), name: m.name, text: transcript(chat) });
+        return ok(`Whole conversation: ${path}`);
+      }
+      return ok(clip(lastAnswer(chat.items), 7000) || `${m.name} hasn't answered yet.`);
+    }
+    case "stop": {
+      const m = crew.members.find((x) => x.name === cleanName(str(req.name)));
+      if (!m) return no(`No crew member called "${str(req.name)}".`);
+      if (m.state === "queued") { patchMember(crew.leadId, m.name, { state: "stopped" }); return ok(`${m.name} won't start.`); }
+      if (m.chatId) stop(m.chatId);
+      return ok(`Stopping ${m.name}.`);
+    }
+    case "report": {
+      const text = clip(str(req.text).split("\n")[0], 160);
+      patchCrew(crew.leadId, () => ({ status: text }));
+      return ok("Noted.");
+    }
+    default:
+      return no("Unknown crew command. Try desk --help.");
+  }
+}
+
+function spawn(crew: Crew, req: Record<string, unknown>): Answer {
+  const name = cleanName(str(req.name));
+  if (!name) return no("Give it a short --name (letters, digits, dashes).");
+  if (crew.members.some((m) => m.name === name)) return no(`There's already a crew member called ${name}. Use desk crew send ${name} -- "…" to give it more.`);
+  if (crew.members.length >= MAX_MEMBERS) return no(`A crew has at most ${MAX_MEMBERS} members.`);
+  const agent = str(req.agent).toLowerCase() as Agent;
+  if (!AGENTS.includes(agent)) return no(`Unknown agent "${str(req.agent)}". Use one of: ${AGENTS.join(", ")}.`);
+  const account = pickAccount(crew, agent, str(req.account));
+  if (typeof account === "string") return no(account);
+  const task = str(req.text).trim();
+  if (!task) return no("What should it do? Put the task after --.");
+  const member: CrewMember = {
+    name, chatId: null, tool: agent, accountId: account.id, model: str(req.model), effort: str(req.effort), readonly: req.readonly === true,
+    task, state: "queued", branch: null, sessionId: null, cwd: null, projectId: null, startedAt: Date.now(), updatedAt: Date.now(),
+  };
+  patchCrew(crew.leadId, (c) => ({ members: [...c.members, member] }));
+  const started = pump(crew.leadId).includes(name);
+  return ok(started
+    ? `Started ${name} (${label(agent)}, ${account.name})${member.readonly ? ", read-only" : " on its own branch"}. End your turn; Desk will message you when crew finish.`
+    : `Queued ${name}: ${crew.maxParallel} crew are already working. It starts when one finishes.`);
+}
+
+/** Starts queued members while there are free slots. Returns who started. */
+function pump(leadId: string): string[] {
+  const crew = crews()[leadId];
+  if (!crew) return [];
+  const go = startable(crew.members, crew.maxParallel);
+  for (const m of go) launch(crew, m);
+  return go.map((m) => m.name);
+}
+
+function launch(crew: Crew, m: CrewMember) {
+  const account = desk().accounts.find((a) => a.id === m.accountId) ?? projectAccount(desk().accounts, desk().projects.find((p) => p.id === crew.projectId), m.tool);
+  const readonly = m.readonly || crew.permission === "readonly";
+  const chatId = newBackgroundChat(crew.projectId, m.tool, account, {
+    title: m.name,
+    crew: { role: "member", leadId: crew.leadId, name: m.name },
+    mode: memberMode(m.tool, crew.permission, m.readonly),
+    // Each member edits its own worktree and branch, so parallel work never collides.
+    worktree: !readonly,
+    branchHint: `crew/${m.name}`,
+    ...(m.model ? { model: m.model } : {}),
+    ...(m.effort ? { effort: m.effort } : {}),
+  });
+  if (!chatId) { patchMember(crew.leadId, m.name, { state: "failed" }); return; }
+  patchMember(crew.leadId, m.name, { chatId, state: "starting" });
+  void send(chatId, m.task);
+}
+
+/** A follow-up for a member: sent now, queued behind its turn, or (after a restart) resumed. */
+function followUp(crew: Crew, m: CrewMember, text: string): Answer {
+  let chat = m.chatId ? chats()[m.chatId] : undefined;
+  if (!chat && m.state === "queued") {
+    patchMember(crew.leadId, m.name, { task: `${m.task}\n\n${text}` });
+    return ok(`${m.name} hasn't started; added to its task.`);
+  }
+  if (!chat) {
+    // Reopen its saved conversation where it left off.
+    const account = desk().accounts.find((a) => a.id === m.accountId);
+    const project = desk().projects.find((p) => p.id === (m.projectId ?? crew.projectId)) ?? desk().projects.find((p) => p.id === crew.projectId);
+    if (!account || !project) return no(`Can't reopen ${m.name}: its account or project is gone.`);
+    const chatId = newBackgroundChat(project.id, m.tool, account, {
+      title: m.name, crew: { role: "member", leadId: crew.leadId, name: m.name }, mode: memberMode(m.tool, crew.permission, m.readonly),
+      sessionId: m.sessionId, saved: !!m.sessionId, cwd: m.cwd ?? project.path, worktree: false,
+    });
+    if (!chatId) return no(`Couldn't reopen ${m.name}.`);
+    patchMember(crew.leadId, m.name, { chatId, state: "starting" });
+    chat = chats()[chatId];
+  }
+  if (chat.status !== "idle") {
+    enqueue(chat.id, text);
+    return ok(`${m.name} is busy; it gets this when its turn ends.`);
+  }
+  patchMember(crew.leadId, m.name, { state: "starting" });
+  void send(chat.id, text);
+  return ok(`Sent to ${m.name}.`);
+}
+
+function transcript(chat: Chat) {
+  return chat.items.map((i) => {
+    switch (i.kind) {
+      case "user": return `## User\n\n${i.text}`;
+      case "assistant": return `## ${chat.title}\n\n${i.text}`;
+      case "tool": return `- ${i.name}: ${i.summary}${i.state === "error" ? " (failed)" : ""}`;
+      case "approval": return `- Asked to use ${i.tool}: ${i.summary} (${i.state})`;
+      case "notice": return `> ${i.text}`;
+    }
+  }).join("\n\n");
+}
+
+async function views(crew: Crew): Promise<MemberView[]> {
+  return Promise.all(crew.members.map(async (member) => {
+    const chat = member.chatId ? chats()[member.chatId] : undefined;
+    let changes: string | undefined;
+    if (chat && member.branch) {
+      const status = await ipc.gitStatus(chat.cwd).catch(() => null);
+      if (status?.changes.length) changes = `${status.changes.length} uncommitted file${status.changes.length === 1 ? "" : "s"}`;
+    }
+    const asking = chat?.items.find((i) => i.kind === "approval" && i.state === "pending");
+    return { member, answer: chat ? lastAnswer(chat.items) : "", changes, asking: asking?.kind === "approval" ? `${asking.tool}: ${asking.summary}` : undefined };
+  }));
+}
+
+// Watching the crew and waking the lead
+
+/** Members whose news the lead hasn't had yet, per lead. */
+const pending = new Map<string, Set<string>>();
+const firstPending = new Map<string, number>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+/** Wait this long after news for more, so near-simultaneous finishes make one report. */
+const BATCH_MS = 2500;
+/** But never hold news longer than this while other crew are still working. */
+const MAX_HOLD_MS = 45_000;
+
+function note(leadId: string, name: string) {
+  const set = pending.get(leadId) ?? new Set();
+  set.add(name);
+  pending.set(leadId, set);
+  if (!firstPending.has(leadId)) firstPending.set(leadId, Date.now());
+  schedule(leadId);
+}
+
+function schedule(leadId: string) {
+  clearTimeout(timers.get(leadId));
+  timers.set(leadId, setTimeout(() => void flush(leadId), BATCH_MS));
+}
+
+async function flush(leadId: string) {
+  const crew = crews()[leadId];
+  const names = pending.get(leadId);
+  if (!crew || !names?.size) return;
+  const lead = chats()[leadId];
+  if (!lead) return; // Held until the lead's chat is open again.
+  const stillWorking = crew.members.some((m) => busy(m.state) && m.state !== "waiting" && !names.has(m.name)) || crew.members.some((m) => m.state === "queued");
+  const held = Date.now() - (firstPending.get(leadId) ?? Date.now());
+  if (stillWorking && held < MAX_HOLD_MS && crew.members.filter((m) => names.has(m.name)).every((m) => m.state !== "failed")) {
+    // Others will finish soon; one report beats several wake-ups.
+    timers.set(leadId, setTimeout(() => void flush(leadId), Math.min(BATCH_MS * 4, MAX_HOLD_MS - held)));
+    return;
+  }
+  pending.delete(leadId);
+  firstPending.delete(leadId);
+  const all = await views(crew);
+  const changed = all.filter((v) => names.has(v.member.name));
+  enqueue(leadId, reportText(changed, all, label));
+  sendNext(leadId);
+}
+
+/** Follows every member's chat: state, branch and session, news for the lead, free slots. */
+function sync() {
+  const all = chats();
+  for (const crew of Object.values(crews())) {
+    let freed = false;
+    for (const m of crew.members) {
+      if (!m.chatId) continue;
+      const chat = all[m.chatId];
+      const state = stateOf(chat, m.state);
+      const branch = chat && chat.cwd !== desk().projects.find((p) => p.id === crew.projectId)?.path ? desk().projects.find((p) => p.id === chat.projectId)?.branch ?? m.branch : m.branch;
+      const patch: Partial<CrewMember> = {};
+      if (state !== m.state) patch.state = state;
+      if (chat && branch !== m.branch) patch.branch = branch ?? null;
+      if (chat && chat.sessionId !== m.sessionId) patch.sessionId = chat.sessionId;
+      if (chat && chat.cwd !== m.cwd) patch.cwd = chat.cwd;
+      if (chat && chat.projectId !== m.projectId) patch.projectId = chat.projectId;
+      if (Object.keys(patch).length) patchMember(crew.leadId, m.name, patch);
+      if (state !== m.state) {
+        if (settled(state) && state !== "interrupted") note(crew.leadId, m.name);
+        if (busy(m.state) && !busy(state)) freed = true;
+      }
+    }
+    if (freed) pump(crew.leadId);
+    // The lead's session id arrives with its first turn (Codex, ACP).
+    const lead = all[crew.leadId];
+    if (lead && lead.sessionId && lead.sessionId !== crew.leadSession) patchCrew(crew.leadId, () => ({ leadSession: lead.sessionId }));
+  }
+  bindReopened();
+}
+
+/** A lead reopened from History after a restart gets its crew back, with a new token. */
+function bindReopened() {
+  const saved = Object.values(crews()).filter((c) => c.leadId.startsWith("saved:"));
+  if (!saved.length) return;
+  for (const chat of Object.values(chats())) {
+    if (chat.crew || !chat.sessionId) continue;
+    const crew = saved.find((c) => c.leadTool === chat.tool && c.leadSession === chat.sessionId);
+    if (!crew) continue;
+    useChats.getState().patch(chat.id, { crew: { role: "lead" } });
+    useCrews.setState((s) => {
+      const rest = { ...s.crews };
+      delete rest[crew.leadId];
+      return { crews: { ...rest, [chat.id]: { ...crew, leadId: chat.id, token: newToken() } } };
+    });
+    const interrupted = crew.members.filter((m) => m.state === "interrupted").map((m) => m.name);
+    if (interrupted.length) enqueue(chat.id, `<crew-report>\nDesk restarted. Interrupted: ${interrupted.join(", ")}. desk crew send <name> -- "continue" resumes one.\n</crew-report>`);
+  }
+}
+
+/** The crew a chat belongs to, as lead or member. */
+export function crewFor(chatId: string | null | undefined): Crew | undefined {
+  if (!chatId) return undefined;
+  const chat = chats()[chatId];
+  if (chat?.crew?.role === "member") return crews()[chat.crew.leadId];
+  return crews()[chatId];
+}
+
+/** Forgets a crew (the board's close button). Its chats stay open. */
+export function endCrew(leadId: string) {
+  for (const m of crews()[leadId]?.members ?? []) if (m.chatId && chats()[m.chatId]?.status !== "idle") stop(m.chatId);
+  useCrews.setState((s) => {
+    const rest = { ...s.crews };
+    delete rest[leadId];
+    return { crews: rest };
+  });
+  pending.delete(leadId);
+}
+
+/** Main window only: keeps crews in step with their chats and saved. */
+export function watchCrews() {
+  const off = useChats.subscribe(sync);
+  let last = "";
+  const save = () => {
+    const list = Object.values(crews()).filter((c) => c.leadSession);
+    const text = JSON.stringify(Object.fromEntries(list.map((c) => [c.leadId, { ...c, token: "" }])));
+    if (text === last) return;
+    last = text;
+    try { localStorage.setItem(STORE_KEY, text); } catch { /* Only a convenience. */ }
+  };
+  const offSave = useCrews.subscribe(save);
+  sync();
+  return () => { off(); offSave(); };
+}

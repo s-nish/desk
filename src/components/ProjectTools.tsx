@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Eye, FileText, GitBranch, GitPullRequest, GitCommitHorizontal, GitMerge, History, Minus, Plus, RefreshCw, Search, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, Users, FileText, GitBranch, GitPullRequest, GitCommitHorizontal, GitMerge, History, Minus, Plus, RefreshCw, Search, Undo2 } from "lucide-react";
 import { useDesk } from "../store";
 import { errorText, ipc } from "../ipc";
 import { gitChanged, mergeWorktree, onGitChange, openFile, rootProject } from "../actions";
@@ -7,6 +7,8 @@ import { handleDiskChanges } from "../editors";
 import { FilesPanel } from "./FilesPanel";
 import { GitHubPanel, PrCard } from "./GitHub";
 import { SessionsPanel } from "./Sessions";
+import { CrewBoard } from "./CrewBoard";
+import { useCrews } from "../crew";
 import { LineCounts, isStaged, isUnstaged, splitPath, statusLetter, statusWord } from "./Review";
 import type { GitChange, GitStatus, Project, SearchFile, SearchResults } from "../types";
 
@@ -19,10 +21,13 @@ export function ProjectTools() {
   const changes = useChangeCount(project?.path);
   // The Git tab's count for a project just switched to.
   useEffect(() => { if (project) gitChanged(project.path); }, [project?.path]);
-  const tabs = [["files", FileText, "Files"], ["search", Search, "Search"], ["git", GitBranch, "Git"], ["github", GitPullRequest, "GitHub"], ["sessions", History, "History"]] as const;
+  // The Crew tab shows once a crew works in this project.
+  const root = project ? rootProject(project) : undefined;
+  const hasCrew = useCrews((s) => !!root && Object.values(s.crews).some((c) => c.projectId === root.id));
+  const tabs = [["files", FileText, "Files"], ["search", Search, "Search"], ["git", GitBranch, "Git"], ["github", GitPullRequest, "GitHub"], ["sessions", History, "History"], ...(hasCrew || panel === "crew" ? [["crew", Users, "Crew"] as const] : [])] as const;
   return <aside className="project-tools">
     <nav className="tools-nav" aria-label="Project tools">{tabs.map(([id, Icon, label]) => <button key={id} className={panel === id ? "is-active" : ""} aria-pressed={panel === id} title={id === "sessions" ? "Past Claude Code and Codex conversations" : label} onClick={() => useDesk.getState().setLayout({ panel: id })}><span className="tools-icon"><Icon size={14} />{id === "git" && changes > 0 && <span className="tools-count">{changes > 99 ? "99+" : changes}</span>}</span><span>{label}</span></button>)}</nav>
-    {!project ? <p className="tree-note">Add a project to explore its files, search, and changes.</p> : panel === "files" ? <FilesPanel /> : panel === "search" ? <ProjectSearch key={project.id} project={project} /> : panel === "git" ? <GitPanel key={project.id} project={project} /> : panel === "github" ? <GitHubPanel key={project.id} project={project} /> : <SessionsPanel key={project.id} project={project} />}
+    {!project ? <p className="tree-note">Add a project to explore its files, search, and changes.</p> : panel === "files" ? <FilesPanel /> : panel === "search" ? <ProjectSearch key={project.id} project={project} /> : panel === "git" ? <GitPanel key={project.id} project={project} /> : panel === "github" ? <GitHubPanel key={project.id} project={project} /> : panel === "crew" ? <CrewBoard project={project} /> : <SessionsPanel key={project.id} project={project} />}
   </aside>;
 }
 

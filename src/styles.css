@@ -2989,3 +2989,65 @@ body.is-resizing-rows, body.is-resizing-rows * { cursor: row-resize !important; 
 /* Settings page: the Close pill sits in its own band; content scrolls below it. */
 .settings-page .settings-layout { background: var(--bg); }
 .settings-page .settings-content { margin-top: 58px; padding-top: 0; }
+
+/* Crews: "New crew" in the sidebar, its setup, the board beside the lead, and reports in the lead's chat. */
+.crew-side-action { margin-top: 2px; }
+.crew-side-action svg { color: var(--ui-accent, var(--accent)); }
+.crew-setup { display: flex; flex-direction: column; gap: 14px; }
+.crew-setup textarea { width: 100%; resize: vertical; min-height: 84px; font: inherit; color: var(--text); background: var(--bg-raised); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.crew-setup textarea:focus { outline: none; border-color: var(--line-strong); }
+.crew-accounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.crew-account { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg-raised); color: var(--muted); text-align: left; transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.crew-account:hover { background: var(--bg-hover); }
+.crew-account span { display: flex; flex-direction: column; min-width: 0; font-size: 12px; color: var(--text); }
+.crew-account small { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-account small i { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.crew-account em { margin-left: auto; font-style: normal; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.crew-account.is-on { border-color: var(--ui-accent, var(--accent)); background: color-mix(in srgb, var(--ui-accent, var(--accent)) 10%, var(--bg-raised)); }
+.crew-account.is-check:not(.is-on) { opacity: .55; }
+.crew-account.is-low em { color: var(--danger); }
+.crew-row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; }
+.crew-stepper { display: flex; align-items: center; gap: 4px; height: 30px; }
+.crew-stepper output { min-width: 22px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+.crew-hint { margin: -6px 0 0; font-size: 12px; color: var(--muted); }
+
+.crew-board { display: flex; flex-direction: column; gap: 10px; padding: 10px; overflow-y: auto; min-height: 0; flex: 1; }
+.crew-board.is-empty { align-items: center; justify-content: center; text-align: center; color: var(--muted); gap: 8px; }
+.crew-board.is-empty p { margin: 0; font-size: 12px; }
+.crew-card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg-raised); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.crew-card.is-active { border-color: var(--line-strong); }
+.crew-card-head { display: flex; align-items: flex-start; gap: 4px; }
+.crew-lead { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: flex-start; text-align: left; background: none; border: 0; color: var(--text); padding: 4px; border-radius: 8px; }
+.crew-lead:hover:not(:disabled) { background: var(--bg-hover); }
+.crew-lead svg:first-child { margin-top: 2px; flex: none; }
+.crew-lead span { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.crew-lead strong { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-lead small { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.crew-note { margin: 0 4px 4px; font-size: 11.5px; color: var(--muted); }
+.crew-group h4 { margin: 6px 4px 3px; font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); display: flex; gap: 6px; }
+.crew-group h4 span { font-variant-numeric: tabular-nums; opacity: .7; }
+.crew-group.is-needs h4 { color: var(--ui-accent, var(--accent)); }
+.crew-member { display: flex; gap: 8px; align-items: flex-start; padding: 6px; border-radius: 8px; cursor: default; }
+.crew-member:hover, .crew-member:focus-visible { background: var(--bg-hover); outline: none; }
+.crew-member-icon { flex: none; margin-top: 2px; color: var(--muted); }
+.crew-member.is-waiting .crew-member-icon { color: var(--ui-accent, var(--accent)); }
+.crew-member.is-done .crew-member-icon { color: var(--diff-add); }
+.crew-member.is-failed .crew-member-icon { color: var(--danger); }
+.crew-member-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.crew-member-name { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+.crew-member-name small { color: var(--muted); font-size: 10.5px; }
+.crew-member-task, .crew-member-ask, .crew-member-branch { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-member-ask { color: var(--text); }
+.crew-member-branch { display: flex; align-items: center; gap: 4px; font-family: var(--font-mono); font-size: 10.5px; }
+.crew-member-side { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.crew-member-side .icon-btn { width: 20px; height: 20px; }
+.crew-member-open { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.crew-member:hover .crew-member-open { opacity: .8; }
+
+.crew-report { align-self: stretch; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--text) 3%, var(--bg)); font-size: 12.5px; }
+.crew-report summary { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: default; color: var(--muted); list-style: none; }
+.crew-report summary::-webkit-details-marker { display: none; }
+.crew-report summary span { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.crew-report summary small { margin-left: auto; flex: none; }
+.crew-report[open] summary { border-bottom: 1px solid var(--line); }
+.crew-report > :not(summary) { padding: 0 12px; }

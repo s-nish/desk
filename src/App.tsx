@@ -43,6 +43,8 @@ import { watchTray } from "./tray";
 import { watchPhone } from "./phoneBridge";
 import { watchNotch } from "./notchBridge";
 import { watchSandboxes } from "./sandbox";
+import { watchDeskCli } from "./deskCli";
+import { watchCrews } from "./crew";
 import { AgentSidebar } from "./components/AgentSidebar";
 import { watchRemote } from "./components/Phone";
 import { watchSandboxChats } from "./sandbox/chats";
@@ -158,6 +160,7 @@ function onKeyDown(e: KeyboardEvent) {
   else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && s.secondaryTabId) s.focusPane(e.key === "ArrowLeft" ? "primary" : "secondary");
   else if (e.key.toLowerCase() === "a" && e.shiftKey) jumpToWaiting();
   else if (e.key.toLowerCase() === "t" && e.shiftKey && project) s.setModal({ kind: "worktree", projectId: project.id });
+  else if (e.key.toLowerCase() === "d" && e.shiftKey && !e.altKey && project && !inEditor(e)) s.setModal({ kind: "crew", projectId: project.id });
   else if (e.key === ",") s.setModal({ kind: "settings" });
   // In chat view the same keys start chats; ⌘J still opens a shell tab.
   else if (chat && project && !e.shiftKey && !e.altKey && (e.key === "n" || e.key === "t" || (e.key === "d" && !inEditor(e)) || e.key === "e")) newChat(project.id, e.key === "e" ? "codex" : e.key === "n" ? undefined : "claude");
@@ -323,7 +326,7 @@ export function App() {
     const unports = watchPorts();
     // One of each for all of Desk, in the main window; the other windows report to it.
     const singles = isMain
-      ? [collectFeeds(), watchAttention(), watchTray(), watchNotch(), watchPhone(), watchSandboxes(), watchRemote()]
+      ? [collectFeeds(), watchAttention(), watchTray(), watchNotch(), watchPhone(), watchSandboxes(), watchRemote(), watchDeskCli(), watchCrews()]
       : [reportFeed()];
     // Limits move slowly and are only re-read while Desk is on screen.
     const limits = setInterval(() => { if (!document.hidden) void refreshLimits(); }, 60_000);
