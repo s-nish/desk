@@ -11,6 +11,7 @@ import { openMenu } from "./Menu";
 import type { Account, Agent } from "../types";
 
 const PERMISSIONS: { id: CrewPermission; label: string; hint: string }[] = [
+  { id: "full", label: "Full access", hint: "Crew run without asking, each sealed in its own worktree and branch. Nothing merges without you." },
   { id: "ask", label: "Ask", hint: "Crew ask before edits and commands. Approve from the board, the notch or your phone." },
   { id: "auto", label: "Auto-edit", hint: "Crew edit their own branch without asking. Commands still ask." },
   { id: "readonly", label: "Read-only", hint: "Crew read and report. Claude Code and Codex only." },
@@ -32,7 +33,7 @@ export function CrewSetup({ projectId }: { projectId: string }) {
   const [leadId, setLeadId] = useState(firstLead?.id ?? "");
   const [allowed, setAllowed] = useState<string[]>(agentAccounts.map((a) => a.id));
   const [parallel, setParallel] = useState(4);
-  const [permission, setPermission] = useState<CrewPermission>("ask");
+  const [permission, setPermission] = useState<CrewPermission>("full");
   const [goal, setGoal] = useState("");
   if (!root) return null;
   const lead = agentAccounts.find((a) => a.id === leadId) ?? firstLead;

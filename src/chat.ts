@@ -455,6 +455,12 @@ export function openSession(session: AgentSession, project: Project) {
 export function closeChat(id: string) {
   const chat = chats().chats[id];
   if (!chat) return;
+  // A crew's chats keep working when their tab closes; the board and sidebar still show them.
+  if (chat.crew) {
+    closeStripTab(`c:${id}`);
+    if (chats().activeId === id) useChats.setState({ activeId: null });
+    return;
+  }
   if (isAcpAgent(chat.tool)) dropAcp(id);
   else if (chat.proc != null) void agentKill(chat.proc);
   closeStripTab(`c:${id}`);

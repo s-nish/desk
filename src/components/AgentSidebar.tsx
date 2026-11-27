@@ -14,7 +14,7 @@ import { ToolGlyph, shortTime, useExpanded } from "./Chat";
 import { ProjectRow, WorktreeRow, Connections, Accounts } from "./Sidebar";
 import { SidebarFooter } from "./SidebarFooter";
 import { StateIcon } from "./CrewBoard";
-import { peek, useCrewPeek, useCrews } from "../crew";
+import { peekMember, useCrewPeek, useCrews } from "../crew";
 import { openMenu } from "./Menu";
 import { ToolLogo } from "./ToolLogo";
 import { SandboxLogo } from "./SandboxLogo";
@@ -167,9 +167,9 @@ function CrewRows({ leadId }: { leadId: string }) {
   if (!members?.length) return null;
   return <div className="crew-tree">
     {members.map((m) => (
-      <div key={m.name} role="button" tabIndex={m.chatId ? 0 : -1} className={"chat-row agent-row crew-tree-row is-" + m.state + (peeked && peeked === m.chatId ? " is-active" : "")}
+      <div key={m.name} role="button" tabIndex={0} className={"chat-row agent-row crew-tree-row is-" + m.state + (peeked && peeked === m.chatId ? " is-active" : "")}
         title={`${m.name} · ${TOOL_LABEL[m.tool]}\n${m.task.split("\n")[0]}`}
-        onClick={() => peek(m.chatId)} onKeyDown={(e) => e.key === "Enter" && peek(m.chatId)}>
+        onClick={() => peekMember(leadId, m.name)} onKeyDown={(e) => e.key === "Enter" && peekMember(leadId, m.name)}>
         <ToolGlyph tool={m.tool} />
         <span className="chat-row-title">{m.name}</span>
         {m.state === "waiting" ? <span className="chat-dot is-waiting" aria-label="Needs you" /> : <StateIcon state={m.state} size={11} />}

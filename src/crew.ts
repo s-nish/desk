@@ -11,7 +11,7 @@
 
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import { chatExtras, enqueue, newBackgroundChat, newChat, send, sendNext, stop, useChats, type Chat } from "./chat";
+import { chatExtras, claudeHistory, codexHistory, enqueue, newBackgroundChat, newChat, send, sendNext, stop, useChats, type Chat } from "./chat";
 import { AGENTS, TOOL_LABEL, limitKey, projectAccount, uid, useDesk } from "./store";
 import { rootProject, untrustedPath } from "./actions";
 import { isAcpAgent } from "./acp";
@@ -31,6 +31,45 @@ export const useCrews = create<{ crews: Record<string, Crew> }>(() => ({ crews: 
 
 /** The crew member shown in the board's peek, by chat id (the board shows the list when none). */
 export const useCrewPeek = create<{ chatId: string | null }>(() => ({ chatId: null }));
+
+/** A member's chat, reopened from its saved session when it isn't open (Desk restarted,
+ *  or an older build closed it). Null when there's nothing to reopen. */
+export function memberChat(leadId: string, name: string): string | null {
+  const crew = useCrews.getState().crews[leadId];
+  const m = crew?.members.find((x) => x.name === name);
+  if (!crew || !m) return null;
+  if (m.chatId && useChats.getState().chats[m.chatId]) return m.chatId;
+  const account = useDesk.getState().accounts.find((a) => a.id === m.accountId);
+  const project = useDesk.getState().projects.find((p) => p.id === (m.projectId ?? crew.projectId));
+  if (!account || !project || !m.sessionId) return null;
+  const chatId = newBackgroundChat(project.id, m.tool, account, {
+    title: m.name, crew: { role: "member", leadId: crew.leadId, name: m.name }, mode: memberMode(m.tool, crew.permission, m.readonly),
+    sessionId: m.sessionId, saved: true, cwd: m.cwd ?? project.path, worktree: false, loading: m.tool === "claude" || m.tool === "codex",
+  });
+  if (!chatId) return null;
+  patchCrew(leadId, (c) => ({ members: c.members.map((x) => (x.name === name ? { ...x, chatId } : x)) }));
+  if (m.tool === "claude" || m.tool === "codex") {
+    void ipc.chatHistory(m.tool, account.dir, m.cwd ?? project.path, m.sessionId).then((h) => {
+      useChats.getState().patch(chatId, { items: m.tool === "claude" ? claudeHistory(h.records) : codexHistory(h.records), truncated: h.truncated, loading: false });
+    }).catch(() => useChats.getState().patch(chatId, { loading: false }));
+  }
+  return chatId;
+}
+
+/** Picks an interrupted member back up where it stopped. */
+export function resumeMember(leadId: string, name: string) {
+  const chatId = memberChat(leadId, name);
+  if (!chatId) { useDesk.getState().toast(`${name} has no saved conversation to resume.`); return; }
+  const chat = useChats.getState().chats[chatId];
+  if (chat && chat.status === "idle") void send(chatId, "Continue where you left off, then report what you did.");
+}
+
+/** Peeks at a member by name, reopening its chat first if needed. */
+export function peekMember(leadId: string, name: string) {
+  const chatId = memberChat(leadId, name);
+  if (chatId) peek(chatId);
+  else useDesk.getState().toast(`${name} hasn't started yet.`);
+}
 
 /** Shows a crew member's chat beside whatever is on screen, without opening a tab. */
 export function peek(chatId: string | null) {
@@ -303,15 +342,8 @@ function followUp(crew: Crew, m: CrewMember, text: string): Answer {
   }
   if (!chat) {
     // Reopen its saved conversation where it left off.
-    const account = desk().accounts.find((a) => a.id === m.accountId);
-    const project = desk().projects.find((p) => p.id === (m.projectId ?? crew.projectId)) ?? desk().projects.find((p) => p.id === crew.projectId);
-    if (!account || !project) return no(`Can't reopen ${m.name}: its account or project is gone.`);
-    const chatId = newBackgroundChat(project.id, m.tool, account, {
-      title: m.name, crew: { role: "member", leadId: crew.leadId, name: m.name }, mode: memberMode(m.tool, crew.permission, m.readonly),
-      sessionId: m.sessionId, saved: !!m.sessionId, cwd: m.cwd ?? project.path, worktree: false,
-    });
-    if (!chatId) return no(`Couldn't reopen ${m.name}.`);
-    patchMember(crew.leadId, m.name, { chatId, state: "starting" });
+    const chatId = memberChat(crew.leadId, m.name);
+    if (!chatId) return no(`Can't reopen ${m.name}: it has no saved conversation.`);
     chat = chats()[chatId];
   }
   if (chat.status !== "idle") {
@@ -411,7 +443,7 @@ function sync() {
       if (chat && chat.projectId !== m.projectId) patch.projectId = chat.projectId;
       if (Object.keys(patch).length) patchMember(crew.leadId, m.name, patch);
       if (state !== m.state) {
-        if (settled(state) && state !== "interrupted") note(crew.leadId, m.name);
+        if (settled(state)) note(crew.leadId, m.name);
         if (busy(m.state) && !busy(state)) freed = true;
       }
     }
@@ -453,6 +485,8 @@ export function crewFor(chatId: string | null | undefined): Crew | undefined {
 /** Forgets a crew (the board's close button). Its chats stay open. */
 export function endCrew(leadId: string) {
   for (const m of crews()[leadId]?.members ?? []) if (m.chatId && chats()[m.chatId]?.status !== "idle") stop(m.chatId);
+  // Their chats become ordinary chats again (listed, closable).
+  for (const id of [leadId, ...(crews()[leadId]?.members ?? []).map((m) => m.chatId)]) if (id && chats()[id]) useChats.getState().patch(id, { crew: undefined });
   useCrews.setState((s) => {
     const rest = { ...s.crews };
     delete rest[leadId];

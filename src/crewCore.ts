@@ -5,7 +5,7 @@
 import type { Agent } from "./types";
 
 /** How much a crew may do without asking the user. */
-export type CrewPermission = "ask" | "auto" | "readonly";
+export type CrewPermission = "full" | "auto" | "ask" | "readonly";
 
 /** Where a crew member is, as the lead and the board see it. */
 export type MemberState = "queued" | "starting" | "running" | "waiting" | "done" | "failed" | "stopped" | "interrupted";
@@ -67,8 +67,8 @@ export const settled = (s: MemberState) => !busy(s) && s !== "queued";
 /** Mode the crew member's chat runs in. "auto" edits its own worktree without asking. */
 export function memberMode(tool: Agent, permission: CrewPermission, readonly: boolean): string {
   const ro = readonly || permission === "readonly";
-  if (tool === "claude") return ro ? "plan" : permission === "auto" ? "acceptEdits" : "default";
-  if (tool === "codex") return ro ? "read-only" : "workspace-write";
+  if (tool === "claude") return ro ? "plan" : permission === "full" ? "bypassPermissions" : permission === "auto" ? "acceptEdits" : "default";
+  if (tool === "codex") return ro ? "read-only" : permission === "full" ? "danger-full-access" : "workspace-write";
   return ""; // ACP agents: their own default mode, always in a worktree (crew.ts refuses them read-only).
 }
 
@@ -84,6 +84,8 @@ export function stateOf(chat: ChatLike | undefined, prev: MemberState): MemberSt
   if (chat.status === "starting") return "starting";
   if (chat.status === "running") return "running";
   if (!chat.items.some((i) => i.kind === "user")) return prev;
+  // Reopened after it was cut off: still unfinished until it runs again.
+  if (prev === "interrupted") return prev;
   const last = chat.items[chat.items.length - 1];
   if (last?.kind === "notice" && last.tone === "error") return "failed";
   if (last?.kind === "notice" && last.text === "Stopped.") return "stopped";
@@ -164,7 +166,7 @@ export function leadInstructions(opts: { maxParallel: number; permission: CrewPe
     "5. On a report: check results (desk crew read, git diff on their branches), send follow-ups or spawn fixes, or finish.",
     "6. Never merge branches or push yourself. When work is ready, tell the user which branches to review and merge.",
     "7. Keep the user's attention for what needs them. After each turn run desk crew report with a one-line status, and end with a short summary: done, in progress, needs you.",
-    opts.permission === "ask" ? "Crew ask the user before edits or commands; a crew member waiting on the user shows as waiting." : opts.permission === "auto" ? "Crew edit their own worktree without asking." : "Crew are read-only: they can read and report, not change files.",
+    opts.permission === "full" ? "Crew run without asking, each in its own worktree." : opts.permission === "ask" ? "Crew ask the user before edits or commands; a crew member waiting on the user shows as waiting." : opts.permission === "auto" ? "Crew edit their own worktree without asking." : "Crew are read-only: they can read and report, not change files.",
     `Agents and accounts available: ${opts.agents}`,
   ].join("\n");
 }

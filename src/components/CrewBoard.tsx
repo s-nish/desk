@@ -4,7 +4,7 @@ import { TOOL_LABEL, useDesk } from "../store";
 import { mergeWorktree, rootProject } from "../actions";
 import { ipc } from "../ipc";
 import { answer, enqueue, send, stop, useChats, type Chat } from "../chat";
-import { endCrew, peek, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { endCrew, peek, peekMember, resumeMember, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
 import { ToolLogo } from "./ToolLogo";
 import { Item } from "./Chat";
 import type { Project } from "../types";
@@ -123,18 +123,18 @@ function CrewCard({ crew, active }: { crew: Crew; active: boolean }) {
       if (!members.length) return null;
       return <div key={g.id} className={"crew-group is-" + g.id}>
         <h4>{g.label}<span>{members.length}</span></h4>
-        {members.map((m) => <MemberRow key={m.name} member={m} />)}
+        {members.map((m) => <MemberRow key={m.name} member={m} leadId={crew.leadId} />)}
       </div>;
     })}
   </section>;
 }
 
-function MemberRow({ member: m }: { member: CrewMember }) {
+function MemberRow({ member: m, leadId }: { member: CrewMember; leadId: string }) {
   const chat = useChats((s) => (m.chatId ? s.chats[m.chatId] : undefined));
   const asking = chat?.items.find((i) => i.kind === "approval" && i.state === "pending");
   const { stat, project } = useStat(m);
   const live = m.state === "running" || m.state === "starting" || m.state === "waiting";
-  return <div className={"crew-member is-" + m.state} role="button" tabIndex={0} onClick={() => peek(m.chatId)} onKeyDown={(e) => e.key === "Enter" && peek(m.chatId)} title={`${m.task}\n\nClick to peek at its chat`}>
+  return <div className={"crew-member is-" + m.state} role="button" tabIndex={0} onClick={() => peekMember(leadId, m.name)} onKeyDown={(e) => e.key === "Enter" && peekMember(leadId, m.name)} title={`${m.task}\n\nClick to see its chat`}>
     <StateIcon state={m.state} />
     <span className="crew-member-main">
       <span className="crew-member-name"><ToolLogo tool={m.tool} size={11} /><strong>{m.name}</strong><small>{TOOL_LABEL[m.tool]}</small><span className="crew-grow" /><small className="crew-time">{since(m.startedAt)}</small></span>
@@ -150,6 +150,9 @@ function MemberRow({ member: m }: { member: CrewMember }) {
       {(m.branch || stat) && <span className="crew-member-foot">
         {m.branch && <small className="crew-branch"><GitBranch size={10} />{m.branch}</small>}
         <Stat stat={stat} />
+        {(m.state === "interrupted" || m.state === "stopped" || m.state === "failed") && m.sessionId && <span className="crew-row-actions" onClick={(e) => e.stopPropagation()}>
+          <button className="btn is-small" onClick={() => resumeMember(leadId, m.name)}>Resume</button>
+        </span>}
         {m.state === "done" && project && <span className="crew-row-actions" onClick={(e) => e.stopPropagation()}>
           <button className="btn is-small" onClick={() => { const d = useDesk.getState(); d.selectProject(project.id); d.setLayout({ panel: "git" }); }}>Review</button>
           <button className="btn is-small" onClick={() => mergeWorktree(project)}><GitMerge size={11} />Merge</button>
@@ -215,7 +218,7 @@ export function CrewStrip({ leadId }: { leadId: string }) {
   return <div className="crew-strip" aria-label="Crew">
     <span className="crew-strip-label"><Users size={12} />Crew{needs ? <b>{needs} need{needs === 1 ? "s" : ""} you</b> : null}</span>
     {crew.members.map((m) => (
-      <button key={m.name} className={"crew-pill is-" + m.state + (peekId && peekId === m.chatId ? " is-peeked" : "")} disabled={!m.chatId} onClick={() => peek(m.chatId)} title={`${m.name} · ${TOOL_LABEL[m.tool]} · ${STATE_LABEL[m.state]}\n${m.task.split("\n")[0]}`}>
+      <button key={m.name} className={"crew-pill is-" + m.state + (peekId && peekId === m.chatId ? " is-peeked" : "")} disabled={!m.chatId && !m.sessionId} onClick={() => peekMember(leadId, m.name)} title={`${m.name} · ${TOOL_LABEL[m.tool]} · ${STATE_LABEL[m.state]}\n${m.task.split("\n")[0]}`}>
         <ToolLogo tool={m.tool} size={11} /><span>{m.name}</span><StateIcon state={m.state} size={11} />
       </button>
     ))}

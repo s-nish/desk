@@ -22,6 +22,9 @@ check("names are cleaned to file-safe slugs", () => {
 
 check("modes follow the crew permission", () => {
   assert.equal(core.memberMode("claude", "ask", false), "default");
+  assert.equal(core.memberMode("claude", "full", false), "bypassPermissions");
+  assert.equal(core.memberMode("codex", "full", false), "danger-full-access");
+  assert.equal(core.memberMode("codex", "full", true), "read-only");
   assert.equal(core.memberMode("claude", "auto", false), "acceptEdits");
   assert.equal(core.memberMode("claude", "auto", true), "plan");
   assert.equal(core.memberMode("codex", "readonly", false), "read-only");
@@ -41,6 +44,9 @@ check("state from the chat", () => {
   // Chat gone (Desk restarted) while working.
   assert.equal(core.stateOf(undefined, "running"), "interrupted");
   assert.equal(core.stateOf(undefined, "done"), "done");
+  // Reopened from its transcript, idle: not "done" until it actually runs again.
+  assert.equal(core.stateOf({ status: "idle", items: [user, { kind: "tool", name: "Bash" }] }, "interrupted"), "interrupted");
+  assert.equal(core.stateOf({ status: "running", items: [user] }, "interrupted"), "running");
 });
 
 check("last answer skips tools", () => {
