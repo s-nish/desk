@@ -13,7 +13,8 @@ import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { chatExtras, enqueue, newBackgroundChat, newChat, send, sendNext, stop, useChats, type Chat } from "./chat";
 import { AGENTS, TOOL_LABEL, limitKey, projectAccount, uid, useDesk } from "./store";
-import { rootProject } from "./actions";
+import { rootProject, untrustedPath } from "./actions";
+import { isAcpAgent } from "./acp";
 import { ipc } from "./ipc";
 import {
   MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, lastAnswer, leadInstructions, listText, memberMode, reportText, settled, startable, stateOf,
@@ -137,6 +138,8 @@ export function startCrew(setup: CrewSetup) {
   const project = desk().projects.find((p) => p.id === setup.projectId);
   if (!project) return null;
   const root = rootProject(project);
+  // Someone else's checkout stays read-only; a crew would get around that, so none there.
+  if (root.untrusted || untrustedPath(root.path)) { desk().toast("Crews only run in projects you trust."); return null; }
   const leadId = newChat(root.id, setup.lead.tool);
   if (!leadId) return null;
   const account = desk().accounts.find((a) => a.id === setup.lead.accountId);
@@ -232,6 +235,11 @@ function spawn(crew: Crew, req: Record<string, unknown>): Answer {
   if (crew.members.length >= MAX_MEMBERS) return no(`A crew has at most ${MAX_MEMBERS} members.`);
   const agent = str(req.agent).toLowerCase() as Agent;
   if (!AGENTS.includes(agent)) return no(`Unknown agent "${str(req.agent)}". Use one of: ${AGENTS.join(", ")}.`);
+  const readonly = req.readonly === true || crew.permission === "readonly";
+  // Desk can only enforce read-only for Claude Code (plan) and Codex (read-only sandbox).
+  if (readonly && isAcpAgent(agent)) return no(`${label(agent)} can't be held to read-only by Desk. Use claude or codex for read-only work.`);
+  const project = desk().projects.find((p) => p.id === crew.projectId);
+  if (!project || project.untrusted || untrustedPath(project.path)) return no("Crews only run in projects the user trusts.");
   const account = pickAccount(crew, agent, str(req.account));
   if (typeof account === "string") return no(account);
   const task = str(req.text).trim();

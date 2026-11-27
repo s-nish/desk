@@ -69,7 +69,7 @@ export function memberMode(tool: Agent, permission: CrewPermission, readonly: bo
   const ro = readonly || permission === "readonly";
   if (tool === "claude") return ro ? "plan" : permission === "auto" ? "acceptEdits" : "default";
   if (tool === "codex") return ro ? "read-only" : "workspace-write";
-  return ""; // ACP agents: their own default mode.
+  return ""; // ACP agents: their own default mode, always in a worktree (crew.ts refuses them read-only).
 }
 
 interface ChatLike {
