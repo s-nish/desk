@@ -61,6 +61,8 @@ export interface Crew {
   /** Agents the user picked for a job. Crews saved before roles have none. */
   roles?: Partial<Record<CrewRole, CrewSeat>>;
   members: CrewMember[];
+  /** Set until the user's first message. Not saved until then: there's nothing to reopen. */
+  fresh?: boolean;
   /** The lead's own one-line status for the user (`desk crew report`). */
   status: string;
   /** Lead's tool and session, so it is found again when reopened. */
@@ -197,6 +199,7 @@ export function leadInstructions(opts: { maxParallel: number; permission: CrewPe
     "Control them only with the `desk crew` shell command:",
     "  desk crew agents | desk crew spawn --name <short-name> --agent <agent> [--role coder|reviewer] [--account <name>] [--model <id>] [--effort <level>] [--readonly] -- \"<task>\"",
     "  desk crew send <name> -- \"<message>\" | desk crew list | desk crew read <name> [--full] | desk crew stop <name> | desk crew report \"<one line>\"",
+    "Desk already greeted the user for you, so don't introduce yourself again. If they say hello, ask a question or think out loud, just answer, without spawning anyone. If what they want is unclear, ask one short question first. Spawn crew only once there's work to do.",
     "How to work:",
     "1. Read enough of the project to plan. Split the goal into independent tasks; each crew member gets its own git worktree and branch, so tasks must not depend on each other's unmerged edits.",
     `2. Spawn crew with complete, self-contained tasks (what to change, how to verify, and to commit on its branch when done). At most ${opts.maxParallel} run at once; more are queued.`,

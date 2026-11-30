@@ -17,7 +17,7 @@ import {
 import type { Agent, AgentSession, MenuItem, Project, TerminalTab } from "../types";
 import { EFFORT_LABEL } from "../modelChoices";
 import { isAcpAgent } from "../acp";
-import { CrewStrip, openChatTab } from "./CrewBoard";
+import { CrewGreeting, CrewStrip, openChatTab } from "./CrewBoard";
 import { ToolLogo } from "./ToolLogo";
 import { Radial, useRadial, type RadialItem } from "./Radial";
 import { deleteConversation, renameConversation } from "../sessionActions";
@@ -94,7 +94,7 @@ export function ChatView() {
 /** Right-click menu for a conversation in the sidebar or tab strip: an open chat, a past session, or both. */
 function chatMenu(chat: Chat | undefined, at: { x: number; y: number } | Element, session?: AgentSession, project?: Project) {
   const tool = chat?.tool ?? session!.tool;
-  const title = chat && (chat.items.length || chat.saved) ? chat.title : session?.title ?? "New chat";
+  const title = chat && (chat.items.length || chat.saved || chat.crew) ? chat.title : session?.title ?? "New chat";
   const target = { tool, title, chat, session };
   openMenu(at, [
     ...(chat
@@ -130,7 +130,7 @@ function ChatTabs() {
     if (key.startsWith("c:")) {
       const chat = chats[key.slice(2)];
       if (!chat) return [];
-      return [{ key, title: chat.items.length || chat.saved ? chat.title : "New chat", icon: chat.crew?.role === "lead" ? <Users size={12} className="crew-tab-icon" /> : <ToolGlyph tool={chat.tool} size={12} />, busy: chatBusy(chat) ?? (chat.unread ? "unread" : null), close: () => closeChat(chat.id), menu: (at: { x: number; y: number }) => chatMenu(chat, at) }];
+      return [{ key, title: chat.items.length || chat.saved || chat.crew ? chat.title : "New chat", icon: chat.crew?.role === "lead" ? <Users size={12} className="crew-tab-icon" /> : <ToolGlyph tool={chat.tool} size={12} />, busy: chatBusy(chat) ?? (chat.unread ? "unread" : null), close: () => closeChat(chat.id), menu: (at: { x: number; y: number }) => chatMenu(chat, at) }];
     }
     const tab = tabs.find((t): t is TerminalTab => t.id === key.slice(2) && t.type === "terminal");
     if (!tab) return [];
@@ -204,7 +204,7 @@ function Conversation({ chat, project }: { chat: Chat; project: Project }) {
     <div className="chat-body">
       <header className="chat-head">
         <div className="chat-head-title">
-          <strong title={chat.title}>{empty ? "New chat" : chat.title}</strong>
+          <strong title={chat.title}>{empty && !chat.crew ? "New chat" : chat.title}</strong>
           <span className="chat-head-meta"><ToolGlyph tool={chat.tool} size={12} />{TOOL_LABEL[chat.tool]}{account && <span>· {account.name}</span>}<span>· {project.name}</span><CrewBadge chat={chat} /></span>
         </div>
         <button className="icon-btn" aria-label="Chat actions" onClick={(e) => menu(e.currentTarget)}><Ellipsis size={15} /></button>
@@ -213,7 +213,7 @@ function Conversation({ chat, project }: { chat: Chat; project: Project }) {
         <div className="chat-thread">
           {chat.truncated && <p className="chat-note">Earlier messages are in the full transcript. Continue in a terminal tab to see everything.</p>}
           {chat.loading && <p className="chat-note"><LoaderCircle size={13} className="is-spinning" />Loading conversation…</p>}
-          {empty && <Intro chat={chat} project={project} />}
+          {chat.crew?.role === "lead" ? !chat.loading && !chat.truncated && <CrewGreeting leadId={chat.id} project={project} /> : empty && <Intro chat={chat} project={project} />}
           {chat.items.map((item, i) => (item.kind === "approval" && item.state === "allowed" && item.tool !== "ExitPlanMode") ? null : <Fragment key={item.id}><Item item={item} chat={chat} />{showDuration(chat, i) && <p className="chat-worked">Worked for {duration(chat.lastTurnMs!)}</p>}</Fragment>)}
           {chat.status !== "idle" && <Working chat={chat} />}
         </div>
@@ -377,7 +377,8 @@ function Composer({ chat }: { chat: Chat }) {
   const account = accounts.find((a) => a.id === chat.accountId);
   const project = useDesk((s) => s.projects.find((p) => p.id === chat.projectId));
   const repo = useDesk((s) => (project ? !!s.branches[project.worktreeOf ?? project.id] : false));
-  const fresh = !chat.saved && !chat.items.length;
+  // A crew's agent, account and folder were chosen when it was created.
+  const fresh = !chat.saved && !chat.items.length && !chat.crew;
   const busy = chat.status !== "idle";
   useChats((s) => s.acpOptions);
   const acp = isAcpAgent(chat.tool);
@@ -550,7 +551,7 @@ function Composer({ chat }: { chat: Chat }) {
           rows={1}
           onPaste={paste}
           value={text}
-          placeholder={busy ? `Queue a message for when ${TOOL_LABEL[chat.tool]} finishes…` : `Ask ${TOOL_LABEL[chat.tool]}, or type / for commands`}
+          placeholder={chat.crew?.role === "lead" && !busy ? "Message your crew lead, or type / for commands" : busy ? `Queue a message for when ${TOOL_LABEL[chat.tool]} finishes…` : `Ask ${TOOL_LABEL[chat.tool]}, or type / for commands`}
           aria-label="Message"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

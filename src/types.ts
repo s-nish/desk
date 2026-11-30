@@ -82,7 +82,10 @@ export interface TerminalTab {
   attention?: string | null;
   /** Claude Code conversation this tab runs, so it can be resumed after Desk restarts. */
   sessionId?: string;
-  /** Codex conversation to resume when the tab starts. */
+  /** The agent's last start in this tab, under which Claude Code reports the conversation
+   *  it's in (it changes with /resume and /clear; see liveSessions.ts). */
+  launch?: string;
+  /** Codex (or ACP agent) conversation to resume when the tab starts. Kept current for Codex. */
   resume?: string;
   /** Command a shell tab runs once when it first starts (e.g. a merge). */
   command?: string;

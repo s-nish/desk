@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -68,6 +68,34 @@ fn ends(path: &Path) -> Option<(Vec<String>, Vec<String>)> {
         head_lines.clone()
     };
     Some((head_lines, tail_lines))
+}
+
+/// Whether any record passes `test`, reading only as far as the first that does.
+/// Not limited to `WINDOW`: one message with pasted images can be far longer than
+/// that. Only lines containing `needle` are parsed.
+fn any_record(path: &Path, needle: &str, test: impl Fn(&Value) -> bool) -> bool {
+    let Ok(file) = fs::File::open(path) else { return false };
+    let mut reader = BufReader::with_capacity(WINDOW as usize, file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return false,
+            Ok(_) => {}
+        }
+        let text = String::from_utf8_lossy(&line);
+        if text.contains(needle) && serde_json::from_str::<Value>(&text).is_ok_and(|r| test(&r)) {
+            return true;
+        }
+    }
+}
+
+/// Whether a Codex log belongs to a subagent rather than to a conversation of the user's.
+pub(crate) fn codex_subagent(path: &Path) -> bool {
+    // The first record is the log's metadata, so only that line is read.
+    let mut first = String::new();
+    let read = fs::File::open(path).and_then(|f| BufReader::new(f).read_line(&mut first));
+    read.is_err() || serde_json::from_str::<Value>(&first).is_ok_and(|r| r.pointer("/payload/source/subagent").is_some())
 }
 
 /// Whether `cwd` is the project, a folder inside it, or one of its Desk worktrees.
@@ -293,7 +321,7 @@ fn first_cwd(path: &Path) -> Option<String> {
 }
 
 /// rollout-2026-10-19T19-14-19-<uuid>.jsonl ends with the session's UUID.
-fn id_from_name(path: &Path) -> Option<String> {
+pub(crate) fn id_from_name(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_string_lossy().into_owned();
     let id = stem.get(stem.len().checked_sub(36)?..)?.to_string();
     (id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')).then_some(id)
@@ -326,12 +354,7 @@ pub fn claude_state(dir: Option<String>, cwd: &str, id: &str) -> &'static str {
         fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path().join(&file)).find(|p| p.is_file())
     };
     let Some(path) = found else { return "missing" };
-    let typed = ends(&path).is_some_and(|(head, _)| {
-        head.iter().any(|line| {
-            line.contains("\"user\"")
-                && serde_json::from_str::<Value>(line).is_ok_and(|r| r.get("type").and_then(Value::as_str) == Some("user") && r.get("isMeta").and_then(Value::as_bool) != Some(true))
-        })
-    });
+    let typed = any_record(&path, "\"user\"", |r| r.get("type").and_then(Value::as_str) == Some("user") && r.get("isMeta").and_then(Value::as_bool) != Some(true));
     if typed { "resumable" } else { "empty" }
 }
 
@@ -493,6 +516,13 @@ mod tests {
         let blank = "aaaaaaaa-2222-3333-4444-555555555555";
         write(&claude.join("projects").join(&key).join(format!("{blank}.jsonl")), &[r#"{"type":"attachment","attachment":{"hookEvent":"SessionStart"}}"#.into()]);
         assert_eq!(claude_state(dir(&claude), project, blank), "empty");
+        // The first message has pasted screenshots, so it runs far past the read window.
+        let pasted = "bbbbbbbb-2222-3333-4444-555555555555";
+        write(&claude.join("projects").join(&key).join(format!("{pasted}.jsonl")), &[
+            r#"{"type":"attachment","attachment":{"hookEvent":"SessionStart"}}"#.into(),
+            format!(r#"{{"type":"user","message":{{"content":[{{"type":"image","data":"{}"}},{{"type":"text","text":"see this"}}]}}}}"#, "A".repeat(500_000)),
+        ]);
+        assert_eq!(claude_state(dir(&claude), project, pasted), "resumable");
         fs::remove_dir_all(base).unwrap();
     }
 

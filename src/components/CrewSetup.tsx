@@ -29,7 +29,7 @@ const seatOn = (a: Account): CrewSeat => ({ tool: a.kind as Agent, accountId: a.
 
 const accountName = (a: Account) => `${TOOL_LABEL[a.kind]} · ${a.name}`;
 
-/** "New crew": the goal first, then who does what, and how freely. */
+/** "New crew": who does what, and how freely. What to do is said in the lead's chat. */
 export function CrewSetup({ projectId }: { projectId: string }) {
   const project = useDesk((s) => s.projects.find((p) => p.id === projectId));
   const root = project ? rootProject(project) : undefined;
@@ -50,13 +50,12 @@ export function CrewSetup({ projectId }: { projectId: string }) {
   const [allowed, setAllowed] = useState<string[]>(agentAccounts.map((a) => a.id));
   const [parallel, setParallel] = useState(4);
   const [permission, setPermission] = useState<CrewPermission>("full");
-  const [goal, setGoal] = useState("");
   if (!root) return null;
   // Desk can only hold Claude Code and Codex to read-only.
   const blocked = (tool: Account["kind"]) => permission === "readonly" && isAcpAgent(tool as Agent);
   const usable = agentAccounts.filter((a) => allowed.includes(a.id) && !blocked(a.kind));
   const badRole = ROLES.find((r) => { const seat = roles[r.id]; return seat && blocked(seat.tool); });
-  const ready = !!lead && !!goal.trim() && usable.length > 0 && !badRole;
+  const ready = !!lead && usable.length > 0 && !badRole;
   const problem = badRole ? `${badRole.title}: ${TOOL_LABEL[roles[badRole.id]!.tool]} can't be read-only. Pick Claude Code or Codex.` : !usable.length ? "Let the lead use at least one account." : "";
   const toggle = (id: string) => setAllowed((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
 
@@ -64,25 +63,18 @@ export function CrewSetup({ projectId }: { projectId: string }) {
     if (!ready || !lead) return;
     const desk = useDesk.getState();
     if (desk.preferences.uiMode !== "chat") desk.setPreferences({ uiMode: "chat" });
-    startCrew({ projectId: root.id, lead, roles, allowed: usable.map((a) => a.id), maxParallel: parallel, permission, goal: goal.trim() });
+    startCrew({ projectId: root.id, lead, roles, allowed: usable.map((a) => a.id), maxParallel: parallel, permission });
     desk.setModal(null);
   };
 
   return (
     <Shell title="New crew">
-      <form className="crew-setup" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+      <form
+        className="crew-setup"
+        onSubmit={(e) => { e.preventDefault(); submit(); }}
+        onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
+      >
         <div className="crew-scroll">
-          <textarea
-            className="crew-goal"
-            autoFocus
-            rows={3}
-            value={goal}
-            aria-label="Goal"
-            placeholder={`What should the crew do in ${root.name}?`}
-            onChange={(e) => setGoal(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
-          />
-
           <div className="crew-panel">
             <SeatRow title="Lead" hint="Plans and delegates" icon={<Compass size={14} />} seat={lead} accounts={agentAccounts} left={left} onChange={(seat) => seat && setLead(seat)} />
             {ROLES.map((r) => (
@@ -130,7 +122,7 @@ export function CrewSetup({ projectId }: { projectId: string }) {
         <footer className="crew-foot">
           <span className="crew-problem" role="status">{problem}</span>
           <button type="button" className="crew-btn" onClick={() => useDesk.getState().setModal(null)}>Cancel</button>
-          <button type="submit" className="crew-btn is-primary" disabled={!ready}>Start crew<kbd>⌘↵</kbd></button>
+          <button type="submit" className="crew-btn is-primary" autoFocus disabled={!ready}>Create crew<kbd>⌘↵</kbd></button>
         </footer>
       </form>
     </Shell>

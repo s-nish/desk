@@ -309,13 +309,16 @@ export async function reattachChat(chatId: string, line: number) {
 
 // Opening chats
 
+/** What a crew lead's chat is called until its first message names it. */
+export const NEW_CREW = "New crew";
+
 /** A blank chat in a project, using the project's account for `tool`. */
 export function newChat(projectId: string, tool: Agent = lastTool) {
   const s = desk();
   const project = s.projects.find((p) => p.id === projectId);
   if (!project) return;
   // Reuse an untouched blank chat rather than piling them up.
-  const blank = Object.values(chats().chats).find((c) => c.projectId === projectId && !c.items.length && !c.saved && c.status === "idle");
+  const blank = Object.values(chats().chats).find((c) => c.projectId === projectId && !c.crew && !c.items.length && !c.saved && c.status === "idle");
   if (blank) {
     if (blank.tool !== tool) dropAcp(blank.id);
     const account = projectAccount(s.accounts, project, tool);
@@ -456,7 +459,8 @@ export function closeChat(id: string) {
   const chat = chats().chats[id];
   if (!chat) return;
   // A crew's chats keep working when their tab closes; the board and sidebar still show them.
-  if (chat.crew) {
+  // A lead nobody has written to yet is just a blank chat, and goes.
+  if (chat.crew && (chat.items.length || chat.saved)) {
     closeStripTab(`c:${id}`);
     if (chats().activeId === id) useChats.setState({ activeId: null });
     return;
@@ -506,7 +510,7 @@ export async function send(chatId: string, text: string, attachments: Attachment
   }
   chats().patch(chatId, (c) => ({
     items: [...c.items, { kind: "user", id: uid(), text, ...(attachments.length ? { attachments } : {}) }],
-    title: first && c.title === "New chat" ? oneLine(text || attachments.map((a) => a.name).join(", ")) : c.title,
+    title: first && (c.title === "New chat" || c.title === NEW_CREW) ? oneLine(text || attachments.map((a) => a.name).join(", ")) : c.title,
     status: c.proc != null ? "running" : "starting",
     startedAt: Date.now(),
   }));
@@ -857,14 +861,14 @@ function restart(chatId: string) {
 
 export function setAccount(chatId: string, accountId: string) {
   const chat = chats().chats[chatId];
-  if (!chat || chat.saved || chat.items.length) return;
+  if (!chat || chat.crew || chat.saved || chat.items.length) return;
   if (isAcpAgent(chat.tool)) dropAcp(chatId);
   chats().patch(chatId, { accountId, ...seed(desk().accounts.find((a) => a.id === accountId)), options: undefined, proc: null });
 }
 
 export function setTool(chatId: string, tool: Agent) {
   const chat = chats().chats[chatId];
-  if (!chat || chat.saved || chat.items.length || chat.tool === tool) return;
+  if (!chat || chat.crew || chat.saved || chat.items.length || chat.tool === tool) return;
   const project = desk().projects.find((p) => p.id === chat.projectId);
   lastTool = tool;
   dropAcp(chatId);

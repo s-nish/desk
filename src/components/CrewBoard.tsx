@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUp, Check, CircleAlert, CircleCheck, CircleDashed, CircleX, ExternalLink, GitBranch, GitMerge, LoaderCircle, Square, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, Check, CircleAlert, CircleCheck, CircleDashed, CircleX, Compass, ExternalLink, GitBranch, GitMerge, LoaderCircle, Square, Users, X } from "lucide-react";
 import { TOOL_LABEL, useDesk } from "../store";
 import { mergeWorktree, rootProject } from "../actions";
 import { ipc } from "../ipc";
@@ -110,7 +110,7 @@ function CrewCard({ crew, active }: { crew: Crew; active: boolean }) {
     <header className="crew-card-head">
       <button className="crew-lead" onClick={() => openChatTab(lead ? crew.leadId : null)} disabled={!lead} title="Open the lead's chat">
         <ToolLogo tool={crew.leadTool} size={14} />
-        <span><strong>{lead?.title ?? "Reopen the lead from History"}</strong><small>{leadBusy ? <><LoaderCircle size={10} className="is-spinning" />Lead is thinking</> : crew.status || "Lead waits for the crew"}</small></span>
+        <span><strong>{lead?.title ?? "Reopen the lead from History"}</strong><small>{leadBusy ? <><LoaderCircle size={10} className="is-spinning" />Lead is thinking</> : crew.fresh ? "Waiting for your first message" : crew.status || (crew.members.length ? "Lead waits for the crew" : "Ready")}</small></span>
       </button>
       <button className="icon-btn" aria-label="Forget this crew" title="Forget this crew" onClick={() => useDesk.getState().setModal({ kind: "confirm", title: "Forget this crew?", body: "Running crew members are stopped. Their chats, branches and worktrees stay.", confirm: "Forget crew", danger: true, onConfirm: () => endCrew(crew.leadId) })}><X size={13} /></button>
     </header>
@@ -118,7 +118,7 @@ function CrewCard({ crew, active }: { crew: Crew; active: boolean }) {
       <span className="crew-progress-bar"><i style={{ width: `${(done / total) * 100}%` }} /></span>
       <small>{done}/{total} done{needs ? <> · <b>{needs} need{needs === 1 ? "s" : ""} you</b></> : null}</small>
     </div>}
-    {crew.members.length === 0 && <p className="crew-note">The lead is planning. Crew show up here as it starts them.</p>}
+    {crew.members.length === 0 && <p className="crew-note">{crew.fresh ? "Tell the lead what you need. Its crew shows up here." : "Crew show up here when the lead starts them."}</p>}
     {GROUPS.map((g) => {
       const members = crew.members.filter((m) => g.states.includes(m.state));
       if (!members.length) return null;
@@ -204,6 +204,22 @@ function Peek({ chat }: { chat: Chat }) {
       <input value={text} onChange={(e) => setText(e.target.value)} placeholder={`Tell ${member?.name ?? "it"} something${busy ? " (sent after this turn)" : ""}`} aria-label="Message this crew member" />
       <button className="icon-btn" aria-label="Send" disabled={!text.trim()}><ArrowUp size={13} /></button>
     </form>
+  </div>;
+}
+
+// The start of the lead's chat
+
+/** Desk's hello, above the conversation. It isn't a message, so it costs nothing to show. */
+export function CrewGreeting({ leadId, project }: { leadId: string; project: Project }) {
+  const roles = useCrews((s) => s.crews[leadId]?.roles);
+  const { coder, reviewer } = roles ?? {};
+  const team = [coder && `${TOOL_LABEL[coder.tool]} writes the changes`, reviewer && `${TOOL_LABEL[reviewer.tool]} reviews them`].filter(Boolean).join(" and ");
+  return <div className="crew-hello">
+    <span className="crew-tile"><Compass size={14} /></span>
+    <div>
+      <p><strong>Hi! I'm your crew lead for {project.name}.</strong></p>
+      <p>Tell me what you'd like to build, fix or look into, or just ask a question. I'll plan the work, share it out to the crew and report back here.{team ? ` ${team}.` : ""}</p>
+    </div>
   </div>;
 }
 

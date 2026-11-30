@@ -11,7 +11,7 @@
 
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import { chatExtras, claudeHistory, codexHistory, enqueue, newBackgroundChat, newChat, send, sendNext, stop, useChats, type Chat } from "./chat";
+import { NEW_CREW, chatExtras, claudeHistory, codexHistory, enqueue, newBackgroundChat, newChat, send, sendNext, stop, useChats, type Chat } from "./chat";
 import { AGENTS, TOOL_LABEL, limitKey, projectAccount, uid, useDesk } from "./store";
 import { rootProject, untrustedPath } from "./actions";
 import { isAcpAgent } from "./acp";
@@ -188,10 +188,10 @@ export interface CrewSetup {
   maxParallel: number;
   permission: CrewPermission;
   roles: Crew["roles"];
-  goal: string;
 }
 
-/** Opens the lead's chat (on screen) and gives it the goal. */
+/** Opens the lead's chat (on screen). Desk greets the user there (CrewGreeting); the lead
+ *  itself starts with their first message. */
 export function startCrew(setup: CrewSetup) {
   const project = desk().projects.find((p) => p.id === setup.projectId);
   if (!project) return null;
@@ -204,7 +204,7 @@ export function startCrew(setup: CrewSetup) {
   useChats.getState().patch(leadId, {
     crew: { role: "lead" },
     worktree: false,
-    title: clip(setup.goal.split("\n")[0], 60),
+    title: NEW_CREW,
     // The lead plans and delegates: it asks before editing anything itself, and only
     // `desk crew` runs without asking. Codex needs a writable sandbox to reach Desk.
     mode: setup.lead.tool === "claude" ? "default" : setup.lead.tool === "codex" ? "workspace-write" : "",
@@ -224,7 +224,8 @@ export function startCrew(setup: CrewSetup) {
     permission: setup.permission,
     roles: setup.roles,
     members: [],
-    status: "Planning…",
+    fresh: true,
+    status: "",
     leadTool: setup.lead.tool,
     leadSession: chat?.sessionId ?? null,
     createdAt: Date.now(),
@@ -232,7 +233,6 @@ export function startCrew(setup: CrewSetup) {
   useCrews.setState((s) => ({ crews: { ...s.crews, [leadId]: crew } }));
   // The board sits beside the lead.
   desk().setLayout({ filesOpen: true, panel: "crew" });
-  void send(leadId, setup.goal);
   return leadId;
 }
 
@@ -466,8 +466,11 @@ function sync() {
       }
     }
     if (freed) pump(crew.leadId);
-    // The lead's session id arrives with its first turn (Codex, ACP).
     const lead = all[crew.leadId];
+    // Its tab was closed before anything was said.
+    if (!lead && crew.fresh) { endCrew(crew.leadId); continue; }
+    if (lead?.items.length && crew.fresh) patchCrew(crew.leadId, () => ({ fresh: undefined }));
+    // The lead's session id arrives with its first turn (Codex, ACP).
     if (lead && lead.sessionId && lead.sessionId !== crew.leadSession) patchCrew(crew.leadId, () => ({ leadSession: lead.sessionId }));
   }
   bindReopened();
@@ -518,7 +521,7 @@ export function watchCrews() {
   const off = useChats.subscribe(sync);
   let last = "";
   const save = () => {
-    const list = Object.values(crews()).filter((c) => c.leadSession);
+    const list = Object.values(crews()).filter((c) => c.leadSession && !c.fresh);
     const text = JSON.stringify(Object.fromEntries(list.map((c) => [c.leadId, { ...c, token: "" }])));
     if (text === last) return;
     last = text;

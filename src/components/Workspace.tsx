@@ -6,6 +6,7 @@ import { isTerminalVisible, mountTerminal, setTerminalVisible, unmountTerminal }
 import { focusEditor, keepEditorVersion, mountEditor, reloadEditor } from "../editors";
 import { useTabReorder } from "./useTabReorder";
 import { FileViewer, OpenDefaultButton, TableView } from "./FileViewer";
+import { readCodexTitle } from "../liveSessions";
 import { isBinaryPreview, onDiskChange, previewKind } from "../preview";
 import { Home } from "./Home";
 import { openMenu } from "./Menu";
@@ -310,7 +311,7 @@ function terminalHooks(tabId: string) {
       const t = useDesk.getState().tabs.find((x) => x.id === tabId);
       return t?.type === "terminal" && t.sshId ? "reconnect" : "restart";
     },
-    onTitle: (title: string) => patch({ title }),
+    onTitle: (title: string) => patch({ title: readCodexTitle(tabId, title) }),
     onStatus: (status: "running" | "exited", exitCode: number | null) => patch(status === "exited" ? { status, exitCode, busy: false } : { status, exitCode }),
     agent: () => {
       const t = useDesk.getState().tabs.find((x) => x.id === tabId);

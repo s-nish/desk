@@ -120,6 +120,8 @@ check("lead instructions say to end the turn and never merge", () => {
   assert.match(text, /Never merge/);
   assert.match(text, /At most 3 run at once/);
   assert.match(text, /claude\/Personal/);
+  assert.match(text, /already greeted the user/);
+  assert.match(text, /without spawning anyone/);
 });
 
 if (failures.length) {

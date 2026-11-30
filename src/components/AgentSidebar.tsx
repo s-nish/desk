@@ -49,7 +49,7 @@ function useRows(project: Project, query: string): Row[] {
       out.push({ key: `t:${t.id}`, kind: "term", title: past?.title || t.title || TOOL_LABEL[t.tool], tool: t.tool as Agent, updated: past?.updated ?? Date.now(), tab: t, session: past });
     }
     for (const c of Object.values(chats)) {
-      if (c.projectId !== project.id || !c.items.length) continue;
+      if (c.projectId !== project.id || (!c.items.length && !c.crew)) continue;
       // Crew members sit under their lead (CrewRows), not in their worktree's list.
       if (c.crew?.role === "member") { if (c.sessionId) taken.add(c.sessionId); continue; }
       const past = sessions?.find((s) => s.tool === c.tool && s.id === c.sessionId);

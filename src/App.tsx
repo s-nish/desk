@@ -45,6 +45,7 @@ import { watchNotch } from "./notchBridge";
 import { watchSandboxes } from "./sandbox";
 import { watchDeskCli } from "./deskCli";
 import { watchCrews } from "./crew";
+import { syncBeforeQuit, watchLiveSessions } from "./liveSessions";
 import { AgentSidebar } from "./components/AgentSidebar";
 import { watchRemote } from "./components/Phone";
 import { watchSandboxChats } from "./sandbox/chats";
@@ -317,13 +318,14 @@ export function App() {
     const quit = async () => {
       if (quitting) return;
       quitting = true;
-      try { await flushWorkspace(); await flushOtherWindows(); await ipc.exit(); }
+      try { await syncBeforeQuit(); await flushWorkspace(); await flushOtherWindows(); await ipc.exit(); }
       catch (e) { useDesk.getState().toast(`Couldn't save workspace before quitting: ${errorText(e)}`, "error"); quitting = false; }
     };
     window.addEventListener("keydown", onKeyDown, true);
     const unshared = syncShared(useDesk);
     const unsandboxChats = watchSandboxChats();
     const unports = watchPorts();
+    const unlive = watchLiveSessions();
     // One of each for all of Desk, in the main window; the other windows report to it.
     const singles = isMain
       ? [collectFeeds(), watchAttention(), watchTray(), watchNotch(), watchPhone(), watchSandboxes(), watchRemote(), watchDeskCli(), watchCrews()]
@@ -335,7 +337,7 @@ export function App() {
     const unlisten = [
       // ⌘Q (from any window), or closing the main window, quits Desk; the main window does it.
       listen("desk-quit", () => { if (isMain) void quit(); else void flushWorkspace().catch(() => {}); }),
-      listen("window-flush", () => { void flushWorkspace().catch(() => {}).then(() => emitTo("main", "window-flushed", WINDOW)); }),
+      listen("window-flush", () => { void syncBeforeQuit().then(flushWorkspace).catch(() => {}).then(() => emitTo("main", "window-flushed", WINDOW)); }),
       getCurrentWindow().onCloseRequested((e) => { e.preventDefault(); if (isMain) void quit(); else closeThisWindow(); }),
       listen<{ root: string; paths: string[] }>("fs-change", ({ payload }) => handleFsChange(payload.root, payload.paths)),
       getCurrentWindow().onFocusChanged(({ payload: focused }) => {
@@ -366,6 +368,7 @@ export function App() {
       singles.forEach((f) => f());
       unsandboxChats();
       unports();
+      unlive();
       clearInterval(limits);
       clearInterval(live);
       window.removeEventListener("keydown", onKeyDown, true);

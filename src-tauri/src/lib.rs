@@ -3,6 +3,7 @@ mod files;
 mod gh;
 mod git;
 mod limits;
+mod live;
 mod bridge;
 mod browser;
 mod chat;
@@ -459,8 +460,23 @@ async fn usage_refresh(claude: Vec<Option<String>>, codex: Vec<Option<String>>) 
     .unwrap_or_default()
 }
 #[tauri::command]
-fn claude_limits_hook(dir: Option<String>, cwd: String) -> Result<limits::ClaudeHook, String> {
-    limits::claude_hook(dir, &cwd)
+fn claude_tab_hook(dir: Option<String>, cwd: String, limits: bool, launch: String) -> Result<limits::ClaudeHook, String> {
+    limits::claude_hook(dir, &cwd, limits, &launch)
+}
+/// The conversation Claude Code is in, for the tab start called `launch`.
+#[tauri::command]
+fn claude_live_session(launch: String) -> Option<String> {
+    live::claude_id(&launch)
+}
+/// The Codex conversation whose id starts with `prefix`, once it's saved.
+#[tauri::command]
+async fn codex_live_session(dir: Option<String>, prefix: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || live::codex_id(dir, &prefix)).await.unwrap_or_default()
+}
+/// Whether Codex's terminal title is set by the user, so Desk shouldn't set it.
+#[tauri::command]
+fn codex_own_title(dir: Option<String>, cwd: String) -> bool {
+    live::codex_own_title(dir, &cwd)
 }
 
 /// Dock badge with the number of agents waiting, and one bounce for a new one.
@@ -836,7 +852,10 @@ pub fn run() {
             codex_models,
             usage_limits,
             usage_refresh,
-            claude_limits_hook,
+            claude_tab_hook,
+            claude_live_session,
+            codex_live_session,
+            codex_own_title,
             accounts_detect,
             account_inspect,
             account_create,

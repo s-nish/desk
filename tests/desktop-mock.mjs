@@ -38,7 +38,10 @@ export function mockDesktop() {
       if (cmd === 'remote_serve') { if (args.on && !window.serveTries) { window.serveTries = 1; throw 'ENABLE https://login.tailscale.com/f/serve?node=x'; } return; }
       if (cmd === 'remote_pair') return 'code123';
       if (cmd === 'remote_qr') return '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
-      if (cmd === 'claude_limits_hook') return { settings: '/demo/Library/Application Support/Desk/limits/claude.settings.json', env: { DESK_LIMITS_FILE: '/demo/limits.json' } };
+      if (cmd === 'claude_live_session') return window.testLiveClaude?.[args.launch] ?? null;
+      if (cmd === 'codex_live_session') return window.testLiveCodex?.[args.prefix] ?? null;
+      if (cmd === 'codex_own_title') return !!window.testOwnTitle;
+      if (cmd === 'claude_tab_hook') return { settings: '/demo/Library/Application Support/Desk/limits/claude.settings.json', env: { DESK_LIMITS_FILE: '/demo/limits.json' } };
       if (cmd === 'pty_set_background') return;
       if (cmd === 'fs_list_dir') return [{ name: 'a.ts', path: '/demo/studio/a.ts', isDir: false, ignored: false }, { name: 'b.ts', path: '/demo/studio/b.ts', isDir: false, ignored: false }];
       if (cmd === 'fs_list_files') return ['a.ts', 'b.ts'];

@@ -4,6 +4,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { isBinaryPreview } from "./preview";
 import { ipc, errorText } from "./ipc";
 import { notify } from "./notify";
+import { CODEX_TITLE_ARGS, forgetCodex, settleCodex } from "./liveSessions";
 import { ACCOUNT_COLORS, AGENTS, ENV_VAR, TOOL_LABEL, accountId, isChatTool, projectAccount, sessionEnv, uid, useDesk, focusedTabId } from "./store";
 import { disposeTerminal } from "./terminals";
 import { disposeEditor, focusEditor, handleDiskChanges, openEditor, saveEditor, revealEditorLine } from "./editors";
@@ -116,7 +117,9 @@ const RESUME_FLAG: Partial<Record<TabTool, string>> = { cursor: "--resume", grok
 /** Re-reads accounts at spawn time so restarts use the current folder for that account. */
 export async function terminalSpec(tabId: string): Promise<SessionSpec> {
   const s = desk();
-  const tab = s.tabs.find((t) => t.id === tabId) as TerminalTab | undefined;
+  const before = s.tabs.find((t) => t.id === tabId) as TerminalTab | undefined;
+  if (before?.tool === "codex") await settleCodex(before);
+  const tab = desk().tabs.find((t) => t.id === tabId) as TerminalTab | undefined;
   const project = s.projects.find((p) => p.id === tab?.projectId);
   if (!tab) return { cwd: "/", command: null, env: {}, unset: [] };
   if (tab.sandboxId) return (await import("./sandbox/terminal")).sandboxTerminalSpec(tab);
@@ -154,23 +157,32 @@ export async function terminalSpec(tabId: string): Promise<SessionSpec> {
       return { cwd: tab.cwd, command: `printf '%s\\n' ${shellWord(`Couldn't start the sandbox: ${e instanceof Error ? e.message : String(e)}`)}; exit 1`, keepShell: false, ...env };
     }
   }
+  // The conversation the tab's last Claude Code ended in, which /resume or /clear may have
+  // changed since it started. This start then reports under an id of its own.
+  let sessionId = tab.sessionId;
+  const launch = uid();
+  if (tab.tool === "claude" && !tab.sshId) {
+    sessionId = (tab.launch && await ipc.claudeLiveSession(tab.launch).catch(() => null)) || sessionId;
+    s.patchTab(tabId, { launch, sessionId });
+  }
   const claude = tab.tool === "claude" && !tab.sshId
-    ? `${bridgePrefix}${await claudeCommand(overrides.claude.dir, tab.cwd, env.env)}${untrusted ? ` ${UNTRUSTED_CLAUDE_ARGS.join(" ")} --permission-mode plan` : ""}${mcpWords(claudeMcpArgs(mcp))}${bridgeWords}`
+    ? `${bridgePrefix}${await claudeCommand(overrides.claude.dir, tab.cwd, env.env, launch)}${untrusted ? ` ${UNTRUSTED_CLAUDE_ARGS.join(" ")} --permission-mode plan` : ""}${mcpWords(claudeMcpArgs(mcp))}${bridgeWords}`
     : "claude";
-  const codex = `${bridgePrefix}${untrusted ? `codex ${UNTRUSTED_CODEX_ARGS.map(shellWord).join(" ")}` : "codex"}${tab.tool === "codex" ? mcpWords(codexMcpArgs(mcp)) : ""}${bridgeWords}`;
+  const titled = tab.tool === "codex" && !tab.sshId && !(await ipc.codexOwnTitle(overrides.codex.dir, tab.cwd).catch(() => true));
+  const codex = `${bridgePrefix}${untrusted ? `codex ${UNTRUSTED_CODEX_ARGS.map(shellWord).join(" ")}` : "codex"}${titled ? mcpWords(CODEX_TITLE_ARGS) : ""}${tab.tool === "codex" ? mcpWords(codexMcpArgs(mcp)) : ""}${bridgeWords}`;
   if (tab.sshId) {
     const connection = s.connections.find((c) => c.id === tab.sshId);
     // The session ends with the command, so Enter reconnects (and fills the password again).
     if (!connection) return { cwd: tab.cwd, command: "printf '%s\\n' 'This saved connection was deleted from Desk.'; exit 1", keepShell: false, ...env };
     return { cwd: tab.cwd, command: connection.command, ssh: connection.password ? connection.id : null, keepShell: false, ...env };
   }
-  if (tab.tool === "claude" && tab.sessionId && SAFE_ID.test(tab.sessionId)) {
+  if (tab.tool === "claude" && sessionId && SAFE_ID.test(sessionId)) {
     // Resume the tab's conversation once Claude Code has saved it; until then, start it under that id.
-    const state = await ipc.claudeSessionState(overrides.claude.dir, tab.cwd, tab.sessionId).catch(() => "missing" as const);
-    if (state === "resumable") return { cwd: tab.cwd, command: `${claude} --resume ${tab.sessionId}`, ...env };
+    const state = await ipc.claudeSessionState(overrides.claude.dir, tab.cwd, sessionId).catch(() => "missing" as const);
+    if (state === "resumable") return { cwd: tab.cwd, command: `${claude} --resume ${sessionId}`, ...env };
     // A transcript with nothing typed into it can't be resumed or reused: start over under a new id.
-    const id = state === "empty" ? uid() : tab.sessionId;
-    if (id !== tab.sessionId) s.patchTab(tabId, { sessionId: id });
+    const id = state === "empty" ? uid() : sessionId;
+    if (id !== sessionId) s.patchTab(tabId, { sessionId: id });
     return { cwd: tab.cwd, command: `${claude} --session-id ${id}`, ...env };
   }
   if (tab.tool === "codex" && tab.resume && SAFE_ID.test(tab.resume)) {
@@ -190,17 +202,17 @@ export async function terminalSpec(tabId: string): Promise<SessionSpec> {
 }
 
 /**
- * `claude`, plus Desk's status line wrapper so the tab reports its usage limits.
- * Adds the wrapper's variables to `env`. Falls back to plain `claude` on any error.
+ * `claude`, plus Desk's settings: a hook that reports which conversation the tab is in
+ * and, unless usage limits are off, a status line wrapper that reports those.
+ * Adds their variables to `env`. Falls back to plain `claude` on any error.
  */
-async function claudeCommand(dir: string | null, cwd: string, env: Record<string, string>) {
-  if (!desk().preferences.usageLimits) return "claude";
+async function claudeCommand(dir: string | null, cwd: string, env: Record<string, string>, launch: string) {
   try {
-    const hook = await ipc.claudeLimitsHook(dir, cwd);
+    const hook = await ipc.claudeTabHook(dir, cwd, desk().preferences.usageLimits, launch);
     Object.assign(env, hook.env);
     return `claude --settings '${hook.settings.replace(/'/g, "'\\''")}'`;
   } catch (e) {
-    console.warn("usage limits unavailable", e);
+    console.warn("Claude Code settings unavailable", e);
     return "claude";
   }
 }
@@ -246,7 +258,8 @@ export async function refreshLimits() {
 
 /** Restarts a restored Claude Code tab as a new conversation instead of resuming. */
 export function startFresh(tabId: string) {
-  desk().patchTab(tabId, { sessionId: uid(), resume: undefined, restored: false, status: "starting" });
+  forgetCodex(tabId);
+  desk().patchTab(tabId, { sessionId: uid(), launch: undefined, resume: undefined, restored: false, status: "starting" });
 }
 
 // Waiting agents
