@@ -1,12 +1,13 @@
 import { Pause, Settings2, Sparkles } from "lucide-react";
 import { useDesk } from "../store";
-import { Ambient } from "./Ambient";
+import { Ambient, useBackdrop } from "./Ambient";
 import { UsageRings } from "./Usage";
 
 /** Bottom of both sidebars: usage rings, the background-animation switch, and Settings,
  *  over a short strip of the theme's pixel waves. */
 export function SidebarFooter() {
   const animated = useDesk((s) => s.preferences.animatedBackground);
+  const backdrop = useBackdrop();
   const set = useDesk((s) => s.setPreferences);
   return (
     <div className="sidebar-foot">
@@ -14,7 +15,7 @@ export function SidebarFooter() {
       <div className="sidebar-foot-row">
         <UsageRings />
         <span className="sidebar-foot-spacer" />
-        {(
+        {backdrop && (
           <button
             className="foot-btn"
             role="switch"

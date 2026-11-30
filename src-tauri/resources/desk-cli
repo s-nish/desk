@@ -16,9 +16,11 @@ desk: control the Desk app
 Crew (only in a chat Desk started as a crew lead):
   desk crew agents                    Agents and accounts your crew may use, with usage left
   desk crew spawn --name <name> --agent <agent> [--account <name>] [--model <id>]
-                  [--effort <level>] [--readonly] -- "<task>"
+                  [--effort <level>] [--role coder|reviewer] [--readonly] -- "<task>"
                                       Start a crew member on its own branch. Returns at once;
                                       Desk messages you when crew finish or need the user.
+                                      With a --role the user set up, leave out --agent: Desk
+                                      uses the agent, account, model and effort they chose.
   desk crew send <name> -- "<message>"   Follow-up for a crew member (queued if it's busy)
   desk crew list                      Every crew member: agent, status, branch, changes
   desk crew read <name> [--full]      Its last answer, or (--full) a file with the whole chat
@@ -77,7 +79,7 @@ crew() {
     agents) send "{\"cmd\":\"crew\",\"action\":\"agents\",\"token\":$(token)}" ;;
     list|ls) send "{\"cmd\":\"crew\",\"action\":\"list\",\"token\":$(token)}" ;;
     spawn|start)
-      local name="" agent="" account="" model="" effort="" readonly=false text=""
+      local name="" agent="" account="" model="" effort="" role="" readonly=false text=""
       while [ $# -gt 0 ]; do
         case "$1" in
           --name) name="${2:-}"; shift 2 ;;
@@ -85,16 +87,17 @@ crew() {
           --account) account="${2:-}"; shift 2 ;;
           --model) model="${2:-}"; shift 2 ;;
           --effort) effort="${2:-}"; shift 2 ;;
+          --role) role="${2:-}"; shift 2 ;;
           --readonly|--read-only) readonly=true; shift ;;
           --) shift; text="$*"; break ;;
           *) die "unknown option $1 (see desk --help)" ;;
         esac
       done
       [ -n "$name" ] || die "give it a short --name, like fix-form"
-      [ -n "$agent" ] || die "pick an --agent (desk crew agents lists them)"
+      [ -n "$agent$role" ] || die "pick an --agent (desk crew agents lists them) or a --role"
       text=$(rest_or_stdin "$text")
       [ -n "$text" ] || die "what should it do? desk crew spawn … -- \"<task>\""
-      send "{\"cmd\":\"crew\",\"action\":\"spawn\",\"token\":$(token),\"name\":$(jstr "$name"),\"agent\":$(jstr "$agent"),\"account\":$(jstr "$account"),\"model\":$(jstr "$model"),\"effort\":$(jstr "$effort"),\"readonly\":$readonly,\"text\":$(jstr "$text")}"
+      send "{\"cmd\":\"crew\",\"action\":\"spawn\",\"token\":$(token),\"name\":$(jstr "$name"),\"agent\":$(jstr "$agent"),\"account\":$(jstr "$account"),\"model\":$(jstr "$model"),\"effort\":$(jstr "$effort"),\"role\":$(jstr "$role"),\"readonly\":$readonly,\"text\":$(jstr "$text")}"
       ;;
     send|tell)
       local name="${1:-}" text=""

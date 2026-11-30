@@ -1,68 +1,79 @@
 import { useMemo, useState } from "react";
-import { Check, ChevronDown, Minus, Plus, Users } from "lucide-react";
+import { Check, ChevronDown, Code, Compass, Minus, Plus, ScanSearch } from "lucide-react";
 import { AGENTS, TOOL_LABEL, limitKey, useDesk } from "../store";
 import { rootProject } from "../actions";
-import { startCrew, type CrewPermission } from "../crew";
+import { probeAcpOptions } from "../chat";
+import { startCrew, type CrewPermission, type CrewRole, type CrewSeat } from "../crew";
 import { MAX_PARALLEL } from "../crewCore";
 import { isAcpAgent } from "../acp";
+import { EFFORT_LABEL, choicesFor, useModelCatalogs } from "../modelChoices";
 import { Shell } from "./Modals";
 import { ToolLogo } from "./ToolLogo";
 import { openMenu } from "./Menu";
 import type { Account, Agent } from "../types";
 
 const PERMISSIONS: { id: CrewPermission; label: string; hint: string }[] = [
-  { id: "full", label: "Full access", hint: "Crew run without asking, each sealed in its own worktree and branch. Nothing merges without you." },
-  { id: "ask", label: "Ask", hint: "Crew ask before edits and commands. Approve from the board, the notch or your phone." },
-  { id: "auto", label: "Auto-edit", hint: "Crew edit their own branch without asking. Commands still ask." },
+  { id: "full", label: "Full access", hint: "Claude Code and Codex can run any command on this Mac without asking; other agents keep their own rules. Nothing merges without you." },
+  { id: "ask", label: "Ask", hint: "Claude Code asks before edits and commands; approve from the board, the notch or your phone. Codex can't ask, so it stays inside its sandbox." },
+  { id: "auto", label: "Auto-edit", hint: "Claude Code edits without asking, but asks before other commands. Codex stays inside its sandbox." },
   { id: "readonly", label: "Read-only", hint: "Crew read and report. Claude Code and Codex only." },
 ];
 
-/** "New crew": the goal first, then who leads, who works, and how freely. */
+const ROLES: { id: CrewRole; title: string; hint: string; icon: React.ReactNode }[] = [
+  { id: "coder", title: "Coder", hint: "Writes the changes", icon: <Code size={14} /> },
+  { id: "reviewer", title: "Reviewer", hint: "Checks finished work", icon: <ScanSearch size={14} /> },
+];
+
+/** A seat on an account, starting from the model and effort set for it in Settings. */
+const seatOn = (a: Account): CrewSeat => ({ tool: a.kind as Agent, accountId: a.id, model: a.model ?? "", effort: a.effort ?? "" });
+
+const accountName = (a: Account) => `${TOOL_LABEL[a.kind]} · ${a.name}`;
+
+/** "New crew": the goal first, then who does what, and how freely. */
 export function CrewSetup({ projectId }: { projectId: string }) {
   const project = useDesk((s) => s.projects.find((p) => p.id === projectId));
   const root = project ? rootProject(project) : undefined;
   const accounts = useDesk((s) => s.accounts);
   const limits = useDesk((s) => s.limits);
   const agentAccounts = useMemo(() => accounts.filter((a) => (AGENTS as string[]).includes(a.kind)), [accounts]);
+  useModelCatalogs(agentAccounts);
   const left = (a: Account) => {
     const l = limits[limitKey(a.kind, a.dir)];
     return l?.session ? Math.max(0, Math.round(100 - l.session.used)) : null;
   };
   // Lead: Claude Code if there is one (it follows the crew rules best), with the most room.
-  const firstLead = useMemo(() => [...agentAccounts].sort((a, b) => (a.kind === "claude" ? 0 : 1) - (b.kind === "claude" ? 0 : 1) || (left(b) ?? 50) - (left(a) ?? 50))[0], [agentAccounts]);
-  const [leadId, setLeadId] = useState(firstLead?.id ?? "");
+  const [lead, setLead] = useState<CrewSeat | undefined>(() => {
+    const best = [...agentAccounts].sort((a, b) => (a.kind === "claude" ? 0 : 1) - (b.kind === "claude" ? 0 : 1) || (left(b) ?? 50) - (left(a) ?? 50))[0];
+    return best && seatOn(best);
+  });
+  const [roles, setRoles] = useState<Partial<Record<CrewRole, CrewSeat>>>({});
   const [allowed, setAllowed] = useState<string[]>(agentAccounts.map((a) => a.id));
   const [parallel, setParallel] = useState(4);
   const [permission, setPermission] = useState<CrewPermission>("full");
   const [goal, setGoal] = useState("");
   if (!root) return null;
-  const lead = agentAccounts.find((a) => a.id === leadId) ?? firstLead;
-  const usable = agentAccounts.filter((a) => allowed.includes(a.id) && !(permission === "readonly" && isAcpAgent(a.kind as Agent)));
-  const ready = !!lead && !!goal.trim() && usable.length > 0;
+  // Desk can only hold Claude Code and Codex to read-only.
+  const blocked = (tool: Account["kind"]) => permission === "readonly" && isAcpAgent(tool as Agent);
+  const usable = agentAccounts.filter((a) => allowed.includes(a.id) && !blocked(a.kind));
+  const badRole = ROLES.find((r) => { const seat = roles[r.id]; return seat && blocked(seat.tool); });
+  const ready = !!lead && !!goal.trim() && usable.length > 0 && !badRole;
+  const problem = badRole ? `${badRole.title}: ${TOOL_LABEL[roles[badRole.id]!.tool]} can't be read-only. Pick Claude Code or Codex.` : !usable.length ? "Let the lead use at least one account." : "";
   const toggle = (id: string) => setAllowed((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
-  const name = (a: Account) => `${TOOL_LABEL[a.kind]} · ${a.name}`;
-
-  const pickLead = (at: Element) => openMenu(at, agentAccounts.map((a) => ({
-    label: name(a),
-    hint: left(a) != null ? `${left(a)}% left` : undefined,
-    icon: <ToolLogo tool={a.kind as Agent} size={14} />,
-    checked: a.id === lead?.id,
-    onSelect: () => setLeadId(a.id),
-  })));
 
   const submit = () => {
     if (!ready || !lead) return;
     const desk = useDesk.getState();
     if (desk.preferences.uiMode !== "chat") desk.setPreferences({ uiMode: "chat" });
-    startCrew({ projectId: root.id, lead: { tool: lead.kind as Agent, accountId: lead.id, model: lead.model ?? "", effort: lead.effort ?? "" }, allowed: usable.map((a) => a.id), maxParallel: parallel, permission, goal: goal.trim() });
+    startCrew({ projectId: root.id, lead, roles, allowed: usable.map((a) => a.id), maxParallel: parallel, permission, goal: goal.trim() });
     desk.setModal(null);
   };
 
   return (
     <Shell title="New crew">
-      <form className="modal-body crew-setup" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <div className="crew-goal">
+      <form className="crew-setup" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <div className="crew-scroll">
           <textarea
+            className="crew-goal"
             autoFocus
             rows={3}
             value={goal}
@@ -71,58 +82,142 @@ export function CrewSetup({ projectId }: { projectId: string }) {
             onChange={(e) => setGoal(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
           />
-          <p>A lead plans it and hands pieces to the crew, each on its own branch. You hear only what needs you.</p>
-        </div>
 
-        <div className="crew-line">
-          <span className="crew-label">Lead</span>
-          {lead ? (
-            <button type="button" className="crew-chip is-select" onClick={(e) => pickLead(e.currentTarget)}>
-              <ToolLogo tool={lead.kind as Agent} size={13} />{name(lead)}<ChevronDown size={12} />
-            </button>
-          ) : <span className="crew-muted">Add an agent account first</span>}
-          <span className="crew-spacer" />
-          <span className="crew-label">At once</span>
-          <span className="crew-stepper">
-            <button type="button" aria-label="Fewer at once" disabled={parallel <= 1} onClick={() => setParallel((n) => n - 1)}><Minus size={12} /></button>
-            <output>{parallel}</output>
-            <button type="button" aria-label="More at once" disabled={parallel >= MAX_PARALLEL} onClick={() => setParallel((n) => n + 1)}><Plus size={12} /></button>
-          </span>
-        </div>
+          <div className="crew-panel">
+            <SeatRow title="Lead" hint="Plans and delegates" icon={<Compass size={14} />} seat={lead} accounts={agentAccounts} left={left} onChange={(seat) => seat && setLead(seat)} />
+            {ROLES.map((r) => (
+              <SeatRow key={r.id} title={r.title} hint={r.hint} icon={r.icon} optional seat={roles[r.id]} accounts={agentAccounts.filter((a) => !blocked(a.kind))} left={left}
+                onChange={(seat) => setRoles((all) => ({ ...all, [r.id]: seat }))} />
+            ))}
+          </div>
 
-        <div className="crew-line is-top">
-          <span className="crew-label">Crew</span>
-          <div className="crew-pills">
-            {agentAccounts.map((a) => {
-              const on = allowed.includes(a.id);
-              const blocked = permission === "readonly" && isAcpAgent(a.kind as Agent);
-              const low = (left(a) ?? 100) < 15;
-              return (
-                <button type="button" key={a.id} aria-pressed={on} disabled={blocked} title={blocked ? `${TOOL_LABEL[a.kind]} can't be held to read-only` : low ? "Near its usage limit" : name(a)}
-                  className={"crew-chip is-toggle" + (on && !blocked ? " is-on" : "") + (low ? " is-low" : "")} onClick={() => toggle(a.id)}>
-                  {on && !blocked ? <Check size={11} className="crew-check" /> : <ToolLogo tool={a.kind as Agent} size={12} />}
-                  <span>{TOOL_LABEL[a.kind].replace(/ (Code|CLI|Agent)$/, "")}</span>
-                  <i style={{ background: a.color }} /><small>{a.name}</small>
-                  {left(a) != null && <em>{left(a)}%</em>}
-                </button>
-              );
-            })}
+          <div className="crew-panel">
+            <div className="crew-setting is-stacked">
+              <span className="crew-setting-text"><strong>Accounts the lead can pick from</strong><small>For any work you haven't assigned above</small></span>
+              <div className="crew-pills">
+                {agentAccounts.map((a) => {
+                  const off = blocked(a.kind);
+                  const on = allowed.includes(a.id) && !off;
+                  const room = left(a);
+                  return (
+                    <button type="button" key={a.id} aria-pressed={on} disabled={off} title={off ? `${TOOL_LABEL[a.kind]} can't be read-only` : accountName(a)}
+                      className={"crew-chip" + (on ? " is-on" : "")} onClick={() => toggle(a.id)}>
+                      {on ? <Check size={12} /> : <ToolLogo tool={a.kind as Agent} size={12} />}
+                      <span>{TOOL_LABEL[a.kind].replace(/ (Code|CLI|Agent)$/, "")}</span><small>{a.name}</small>
+                      {room != null && <em className={room < 15 ? "is-low" : ""} title="Left in the 5-hour limit">{room}%</em>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="crew-setting">
+              <span className="crew-setting-text"><strong>Run at once</strong><small>Extra crew wait for a free slot</small></span>
+              <span className="crew-stepper">
+                <button type="button" aria-label="Fewer at once" disabled={parallel <= 1} onClick={() => setParallel((n) => n - 1)}><Minus size={12} /></button>
+                <output>{parallel}</output>
+                <button type="button" aria-label="More at once" disabled={parallel >= MAX_PARALLEL} onClick={() => setParallel((n) => n + 1)}><Plus size={12} /></button>
+              </span>
+            </div>
+            <div className="crew-setting is-stacked">
+              <span className="crew-setting-text"><strong>Crew permissions</strong><small>{PERMISSIONS.find((p) => p.id === permission)?.hint}</small></span>
+              <div className="crew-seg" role="radiogroup" aria-label="Crew permissions">
+                {PERMISSIONS.map((p) => <button type="button" role="radio" aria-checked={permission === p.id} key={p.id} className={permission === p.id ? "is-on" : ""} onClick={() => setPermission(p.id)}>{p.label}</button>)}
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="crew-line">
-          <span className="crew-label">Crew may</span>
-          <div className="crew-seg" role="radiogroup" aria-label="Crew permissions">
-            {PERMISSIONS.map((p) => <button type="button" role="radio" aria-checked={permission === p.id} key={p.id} className={permission === p.id ? "is-on" : ""} onClick={() => setPermission(p.id)}>{p.label}</button>)}
-          </div>
-        </div>
-        <p className="crew-hint">{PERMISSIONS.find((p) => p.id === permission)?.hint}</p>
-
-        <footer className="modal-foot">
-          <button type="button" className="btn" onClick={() => useDesk.getState().setModal(null)}>Cancel</button>
-          <button className="btn is-primary" disabled={!ready}><Users size={14} />Start crew<kbd>⌘↵</kbd></button>
+        <footer className="crew-foot">
+          <span className="crew-problem" role="status">{problem}</span>
+          <button type="button" className="crew-btn" onClick={() => useDesk.getState().setModal(null)}>Cancel</button>
+          <button type="submit" className="crew-btn is-primary" disabled={!ready}>Start crew<kbd>⌘↵</kbd></button>
         </footer>
       </form>
     </Shell>
+  );
+}
+
+/** One job: who does it, on which model, thinking how hard. An optional one can be left to the lead. */
+function SeatRow({ title, hint, icon, seat, accounts, left, optional, onChange }: {
+  title: string;
+  hint: string;
+  icon: React.ReactNode;
+  seat: CrewSeat | undefined;
+  accounts: Account[];
+  left: (a: Account) => number | null;
+  optional?: boolean;
+  onChange: (seat: CrewSeat | undefined) => void;
+}) {
+  const account = useDesk((s) => s.accounts.find((a) => a.id === seat?.accountId));
+  const [loading, setLoading] = useState(false);
+  const { models, efforts, needsLoad } = seat && account ? choicesFor(account, seat.model) : { models: [], efforts: [], needsLoad: false };
+
+  const pickAccount = (at: Element) => openMenu(at, [
+    ...(optional ? [{ label: "Lead decides", checked: !seat, onSelect: () => onChange(undefined) }, { separator: true }] : []),
+    ...accounts.map((a) => ({
+      label: accountName(a),
+      hint: left(a) != null ? `${left(a)}% left` : undefined,
+      icon: <ToolLogo tool={a.kind as Agent} size={14} />,
+      checked: a.id === seat?.accountId,
+      onSelect: () => onChange(seatOn(a)),
+    })),
+  ]);
+
+  const load = () => {
+    if (!account || !isAcpAgent(account.kind)) return;
+    setLoading(true);
+    probeAcpOptions(account.kind, account)
+      .catch((e) => useDesk.getState().toast(e instanceof Error ? e.message : String(e), "error"))
+      .finally(() => setLoading(false));
+  };
+
+  const pickModel = (at: Element) => {
+    if (!seat || !account) return;
+    const set = (model: string) => {
+      // An effort the new model doesn't offer goes back to its default.
+      const keep = choicesFor(account, model).efforts.some((x) => x.id === seat.effort);
+      onChange({ ...seat, model, effort: keep ? seat.effort : "" });
+    };
+    openMenu(at, [
+      { label: "Default model", hint: `Set in ${TOOL_LABEL[seat.tool]}`, checked: !seat.model, onSelect: () => set("") },
+      ...models.map((m) => ({ label: m.label, hint: m.hint, checked: m.id === seat.model, onSelect: () => set(m.id) })),
+      ...(needsLoad ? [{ separator: true }, { label: `Load ${TOOL_LABEL[seat.tool]}'s models`, hint: "Starts it for a moment", onSelect: load }] : []),
+    ]);
+  };
+
+  const pickEffort = (at: Element) => {
+    if (!seat) return;
+    openMenu(at, [
+      { label: "Default effort", checked: !seat.effort, onSelect: () => onChange({ ...seat, effort: "" }) },
+      ...efforts.map((x) => ({ label: x.label, checked: x.id === seat.effort, onSelect: () => onChange({ ...seat, effort: x.id }) })),
+    ]);
+  };
+
+  const modelName = seat?.model ? models.find((m) => m.id === seat.model)?.label ?? seat.model : "Default model";
+  const effortName = seat?.effort ? efforts.find((x) => x.id === seat.effort)?.label ?? EFFORT_LABEL[seat.effort] ?? seat.effort : "Default effort";
+
+  return (
+    <div className="crew-seat">
+      <span className="crew-tile">{icon}</span>
+      <span className="crew-setting-text"><strong>{title}</strong><small>{hint}</small></span>
+      <span className="crew-picks">
+        <button type="button" className={"crew-pick" + (seat ? "" : " is-unset")} aria-label={`${title}: agent and account`} title={account ? accountName(account) : undefined} onClick={(e) => pickAccount(e.currentTarget)}>
+          {account && <ToolLogo tool={account.kind as Agent} size={13} />}
+          <span>{account ? accountName(account) : optional ? "Lead decides" : "Choose an agent"}</span><ChevronDown size={12} />
+        </button>
+        {seat && account && (
+          <span className="crew-picks-model">
+            <button type="button" className="crew-pick" disabled={loading} aria-label={`${title}: model`} title={modelName} onClick={(e) => pickModel(e.currentTarget)}>
+              <span>{loading ? "Loading models…" : modelName}</span><ChevronDown size={12} />
+            </button>
+            {efforts.length > 0 && (
+              <button type="button" className="crew-pick is-quiet" aria-label={`${title}: effort`} onClick={(e) => pickEffort(e.currentTarget)}>
+                <span>{effortName}</span><ChevronDown size={12} />
+              </button>
+            )}
+          </span>
+        )}
+      </span>
+    </div>
   );
 }

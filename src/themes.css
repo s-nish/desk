@@ -316,6 +316,34 @@
   --wave-rgb: 215, 215, 215; --spark-rgb: 252, 115, 77; --wave-alpha: .22; --glow-a: #ffffff0d; --glow-b: #fc734d1f; --streak: #ffffff0a;
 }
 
+:root[data-theme="carbon"] {
+  --bg: #191919; --surface: #0e0e0e; --bg-raised: #222222; --bg-hover: #262626; --bg-press: #2e2e2e; --bg-overlay: #1f1f1f;
+  --line: #2a2a2a; --line-strong: #3d3d3d;
+  --text: #f0f0f0; --text-2: #cfcfcf; --muted: #a3a3a3; --muted-2: #9c9c9c;
+  --accent: #f0f0f0; --accent-ink: #111111; --glass-edge: transparent;
+}
+
+/* Clean styling layer: the frame is one dark surface and each pane a rounded panel on it.
+   The browser column is left alone: its page is a native view that can't be rounded here. */
+:root[data-style="clean"] .app { background: var(--surface); }
+:root[data-style="clean"] :is(.titlebar, .statusbar) { background: none; box-shadow: none; border: 0; }
+:root[data-style="clean"] .body { padding: 0 8px 8px 0; }
+:root[data-style="clean"] .body > :is(.chat-main, .workspace):first-child { margin-left: 8px; }
+:root[data-style="clean"] .body > :is(.chat-main, .workspace), :root[data-style="clean"] .col > .project-tools { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+:root[data-style="clean"] .splitter { width: 8px; background: none; }
+:root[data-style="clean"] .splitter:is(:hover, .is-dragging) { background: linear-gradient(var(--line-strong), var(--line-strong)) center / 1px 100% no-repeat; }
+:root[data-style="clean"] :is(.project-tools, .project-tools .files, .chat-tabs, .tabbar) { background: var(--bg); }
+:root[data-style="clean"] .tab.is-active { background: var(--bg-raised); border-color: var(--line); box-shadow: none; }
+:root[data-style="clean"] .tab.is-active::before { display: none; }
+:root[data-style="clean"] .chat-composer { border-radius: 12px; border-color: var(--line); box-shadow: none; }
+:root[data-style="clean"] .btn { border-radius: 8px; }
+:root[data-style="clean"] :is(.launcher h1, .home h1, .settings-intro h2, .modal h2) { font-weight: 500; letter-spacing: -.02em; }
+
+:root[data-style="clean"] .home h1 em { font-style: normal; color: var(--muted); }
+:root[data-style="clean"] .home-card { background: var(--bg-raised); border-radius: 12px; }
+:root[data-style="clean"] .home-card.is-active { border-color: var(--line-strong); box-shadow: none; }
+:root[data-style="clean"] .home-card-dot { box-shadow: none; }
+
 /* Ambient backdrop: launcher/home screens and a short strip in the sidebar footer. */
 .launcher-inner, .home-inner { position: relative; z-index: 1; }
 .ambient { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
@@ -359,7 +387,6 @@
 :root[data-style="pixel"] :is(button, a, [role="switch"], [role="radio"], [role="tab"]):focus-visible { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
 :root[data-style="pixel"] .project-search:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); }
 :root[data-style="pixel"] .tab.is-active { border-color: var(--line-strong); box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 -2px 0 var(--accent), 0 4px 14px var(--shadow); }
-:root[data-style="pixel"] .chat-tab.is-active { box-shadow: inset 0 -2px 0 var(--accent); }
 :root[data-style="pixel"] .tab.is-dirty:not(:hover) .tab-close::after { background: var(--warm); }
 :root[data-style="pixel"] .project.is-active { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 12%, transparent), transparent 85%), var(--bg-press); }
 :root[data-style="pixel"] .launch-tile { background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(6px); }

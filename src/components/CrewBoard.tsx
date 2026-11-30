@@ -16,6 +16,7 @@ const GROUPS: { id: string; label: string; states: State[] }[] = [
   { id: "done", label: "Done", states: ["done"] },
   { id: "other", label: "Stopped", states: ["failed", "stopped", "interrupted"] },
 ];
+const ROLE_LABEL = { coder: "Coder", reviewer: "Reviewer" };
 const STATE_LABEL: Record<State, string> = { queued: "Queued", starting: "Starting", running: "Working", waiting: "Needs you", done: "Done", failed: "Failed", stopped: "Stopped", interrupted: "Interrupted" };
 
 function since(ms: number) {
@@ -133,11 +134,11 @@ function MemberRow({ member: m, leadId }: { member: CrewMember; leadId: string }
   const chat = useChats((s) => (m.chatId ? s.chats[m.chatId] : undefined));
   const asking = chat?.items.find((i) => i.kind === "approval" && i.state === "pending");
   const { stat, project } = useStat(m);
-  const live = m.state === "running" || m.state === "starting" || m.state === "waiting";
+  const canResume = (m.state === "interrupted" || m.state === "stopped" || m.state === "failed") && !!m.sessionId;
   return <div className={"crew-member is-" + m.state} role="button" tabIndex={0} onClick={() => peekMember(leadId, m.name)} onKeyDown={(e) => e.key === "Enter" && peekMember(leadId, m.name)} title={`${m.task}\n\nClick to see its chat`}>
     <StateIcon state={m.state} />
     <span className="crew-member-main">
-      <span className="crew-member-name"><ToolLogo tool={m.tool} size={11} /><strong>{m.name}</strong><small>{TOOL_LABEL[m.tool]}</small><span className="crew-grow" /><small className="crew-time">{since(m.startedAt)}</small></span>
+      <span className="crew-member-name"><ToolLogo tool={m.tool} size={11} /><strong>{m.name}</strong><small>{m.role ? ROLE_LABEL[m.role] : TOOL_LABEL[m.tool]}</small><span className="crew-grow" /><small className="crew-time">{since(m.startedAt)}</small></span>
       {asking?.kind === "approval" && chat ? (
         <span className="crew-ask" onClick={(e) => e.stopPropagation()}>
           <small>Wants to use <b>{asking.tool}</b>{asking.summary ? `: ${asking.summary}` : ""}</small>
@@ -147,10 +148,10 @@ function MemberRow({ member: m, leadId }: { member: CrewMember; leadId: string }
           </span>
         </span>
       ) : <small className="crew-activity">{activity(chat, m)}</small>}
-      {(m.branch || stat) && <span className="crew-member-foot">
+      {(m.branch || stat || canResume) && <span className="crew-member-foot">
         {m.branch && <small className="crew-branch"><GitBranch size={10} />{m.branch}</small>}
         <Stat stat={stat} />
-        {(m.state === "interrupted" || m.state === "stopped" || m.state === "failed") && m.sessionId && <span className="crew-row-actions" onClick={(e) => e.stopPropagation()}>
+        {canResume && <span className="crew-row-actions" onClick={(e) => e.stopPropagation()}>
           <button className="btn is-small" onClick={() => resumeMember(leadId, m.name)}>Resume</button>
         </span>}
         {m.state === "done" && project && <span className="crew-row-actions" onClick={(e) => e.stopPropagation()}>
@@ -159,7 +160,6 @@ function MemberRow({ member: m, leadId }: { member: CrewMember; leadId: string }
         </span>}
       </span>}
     </span>
-    {live && m.chatId && <button className="icon-btn crew-stop" aria-label={`Stop ${m.name}`} title="Stop" onClick={(e) => { e.stopPropagation(); stop(m.chatId!); }}><Square size={10} /></button>}
   </div>;
 }
 

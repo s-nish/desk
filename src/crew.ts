@@ -17,12 +17,12 @@ import { rootProject, untrustedPath } from "./actions";
 import { isAcpAgent } from "./acp";
 import { ipc } from "./ipc";
 import {
-  MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, lastAnswer, leadInstructions, listText, memberMode, reportText, settled, startable, stateOf,
-  type Crew, type CrewMember, type CrewPermission, type MemberView,
+  MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, lastAnswer, leadInstructions, listText, memberChoice, memberMode, reportText, resolveSeat, settled, startable, stateOf,
+  type Crew, type CrewMember, type CrewPermission, type CrewRole, type MemberView,
 } from "./crewCore";
 import type { Account, Agent } from "./types";
 
-export type { Crew, CrewMember, CrewPermission } from "./crewCore";
+export type { Crew, CrewMember, CrewPermission, CrewRole, CrewSeat } from "./crewCore";
 
 const STORE_KEY = "desk-crews";
 const label = (tool: Agent) => TOOL_LABEL[tool];
@@ -44,6 +44,7 @@ export function memberChat(leadId: string, name: string): string | null {
   if (!account || !project || !m.sessionId) return null;
   const chatId = newBackgroundChat(project.id, m.tool, account, {
     title: m.name, crew: { role: "member", leadId: crew.leadId, name: m.name }, mode: memberMode(m.tool, crew.permission, m.readonly),
+    ...memberChoice(m),
     sessionId: m.sessionId, saved: true, cwd: m.cwd ?? project.path, worktree: false, loading: m.tool === "claude" || m.tool === "codex",
   });
   if (!chatId) return null;
@@ -126,7 +127,7 @@ chatExtras.env = (chat: Chat): Record<string, string> => {
 };
 chatExtras.instructions = (chat: Chat) => {
   const crew = chat.crew?.role === "lead" ? crews()[chat.id] : undefined;
-  return crew ? leadInstructions({ maxParallel: crew.maxParallel, permission: crew.permission, agents: agentsText(crew, true) }) : "";
+  return crew ? leadInstructions({ maxParallel: crew.maxParallel, permission: crew.permission, agents: agentsText(crew, true), roles: rolesText(crew) }) : "";
 };
 // The lead runs `desk crew` without asking each time; everything else asks as usual.
 chatExtras.claudeArgs = (chat: Chat) => (chat.crew?.role === "lead" ? ["--allowedTools", "Bash(desk crew:*)", "Bash(desk --help)"] : []);
@@ -159,6 +160,14 @@ function agentsText(crew: Crew, short = false) {
   }).join(short ? ", " : "\n");
 }
 
+/** The user's role choices in words, for the lead. */
+function rolesText(crew: Crew): Partial<Record<CrewRole, string>> {
+  return Object.fromEntries(Object.entries(crew.roles ?? {}).map(([role, seat]) => [
+    role,
+    `${label(seat.tool)}${seat.model ? ` ${seat.model}` : ""}${seat.effort ? ` (${seat.effort} effort)` : ""}`,
+  ]));
+}
+
 /** The account for a new crew member: the one named, else the allowed one with most room. */
 function pickAccount(crew: Crew, agent: Agent, wanted: string): Account | string {
   const list = crewAccounts(crew).filter((a) => a.kind === agent);
@@ -178,6 +187,7 @@ export interface CrewSetup {
   allowed: string[];
   maxParallel: number;
   permission: CrewPermission;
+  roles: Crew["roles"];
   goal: string;
 }
 
@@ -199,8 +209,10 @@ export function startCrew(setup: CrewSetup) {
     // `desk crew` runs without asking. Codex needs a writable sandbox to reach Desk.
     mode: setup.lead.tool === "claude" ? "default" : setup.lead.tool === "codex" ? "workspace-write" : "",
     ...(account ? { accountId: account.id } : {}),
-    ...(setup.lead.model ? { model: setup.lead.model } : {}),
-    ...(setup.lead.effort ? { effort: setup.lead.effort } : {}),
+    // Always set, even when empty: newChat filled these in from the project's own account,
+    // which may not be the lead's.
+    model: setup.lead.model,
+    effort: setup.lead.effort,
   });
   const chat = chats()[leadId];
   const crew: Crew = {
@@ -210,6 +222,7 @@ export function startCrew(setup: CrewSetup) {
     allowed: setup.allowed,
     maxParallel: Math.min(MAX_PARALLEL, Math.max(1, setup.maxParallel)),
     permission: setup.permission,
+    roles: setup.roles,
     members: [],
     status: "Planning…",
     leadTool: setup.lead.tool,
@@ -284,19 +297,25 @@ function spawn(crew: Crew, req: Record<string, unknown>): Answer {
   if (!name) return no("Give it a short --name (letters, digits, dashes).");
   if (crew.members.some((m) => m.name === name)) return no(`There's already a crew member called ${name}. Use desk crew send ${name} -- "…" to give it more.`);
   if (crew.members.length >= MAX_MEMBERS) return no(`A crew has at most ${MAX_MEMBERS} members.`);
-  const agent = str(req.agent).toLowerCase() as Agent;
-  if (!AGENTS.includes(agent)) return no(`Unknown agent "${str(req.agent)}". Use one of: ${AGENTS.join(", ")}.`);
+  const picked = resolveSeat(crew.roles, { role: str(req.role), agent: str(req.agent), account: str(req.account), model: str(req.model), effort: str(req.effort) });
+  if (typeof picked === "string") return no(picked);
+  const agent = picked.agent.toLowerCase() as Agent;
+  if (!AGENTS.includes(agent)) return no(`Unknown agent "${picked.agent}". Use one of: ${AGENTS.join(", ")}.`);
   const readonly = req.readonly === true || crew.permission === "readonly";
   // Desk can only enforce read-only for Claude Code (plan) and Codex (read-only sandbox).
   if (readonly && isAcpAgent(agent)) return no(`${label(agent)} can't be held to read-only by Desk. Use claude or codex for read-only work.`);
   const project = desk().projects.find((p) => p.id === crew.projectId);
   if (!project || project.untrusted || untrustedPath(project.path)) return no("Crews only run in projects the user trusts.");
-  const account = pickAccount(crew, agent, str(req.account));
+  // The user picked a role's account themselves, so it needn't be one the lead may choose from.
+  const account = picked.seat
+    ? desk().accounts.find((a) => a.id === picked.account && a.kind === agent) ?? `The account the user chose for the ${picked.role} is gone. Ask the user to start a new crew.`
+    : pickAccount(crew, agent, picked.account);
   if (typeof account === "string") return no(account);
   const task = str(req.text).trim();
   if (!task) return no("What should it do? Put the task after --.");
   const member: CrewMember = {
-    name, chatId: null, tool: agent, accountId: account.id, model: str(req.model), effort: str(req.effort), readonly: req.readonly === true,
+    name, chatId: null, tool: agent, accountId: account.id, model: picked.model, effort: picked.effort, readonly: req.readonly === true,
+    ...(picked.role ? { role: picked.role } : {}), ...(picked.seat ? { pinned: true } : {}),
     task, state: "queued", branch: null, sessionId: null, cwd: null, projectId: null, startedAt: Date.now(), updatedAt: Date.now(),
   };
   patchCrew(crew.leadId, (c) => ({ members: [...c.members, member] }));
@@ -325,8 +344,7 @@ function launch(crew: Crew, m: CrewMember) {
     // Each member edits its own worktree and branch, so parallel work never collides.
     worktree: !readonly,
     branchHint: `crew/${m.name}`,
-    ...(m.model ? { model: m.model } : {}),
-    ...(m.effort ? { effort: m.effort } : {}),
+    ...memberChoice(m),
   });
   if (!chatId) { patchMember(crew.leadId, m.name, { state: "failed" }); return; }
   patchMember(crew.leadId, m.name, { chatId, state: "starting" });

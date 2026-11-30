@@ -15,6 +15,7 @@ import {
   attach, attachBlob, detach, closeStripTab, markUnread, setWorktree, moveStripTab, loadCodexModels, newChat, showStripTab, openSession, send, sendNext, enqueue, unqueue, setAccount, setEffort, setMode, setModel, setTool, stop, useChats, type Attachment, type Chat, type ChatItem, type SlashCommand,
 } from "../chat";
 import type { Agent, AgentSession, MenuItem, Project, TerminalTab } from "../types";
+import { EFFORT_LABEL } from "../modelChoices";
 import { isAcpAgent } from "../acp";
 import { CrewStrip, openChatTab } from "./CrewBoard";
 import { ToolLogo } from "./ToolLogo";
@@ -355,7 +356,6 @@ function ToolRow({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
 /** ACP tool kinds, as the thing being asked for. */
 const APPROVAL_VERB: Record<string, string> = { Edit: "edit a file", Delete: "delete a file", Move: "move a file", Shell: "run a command", Read: "read a file", Fetch: "fetch a page", Search: "search" };
 
-const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", minimal: "Minimal", none: "None" };
 
 /** Continues the chat's conversation in a terminal tab, which switches to the terminal view. */
 function continueInTerminal(chat: Chat) {

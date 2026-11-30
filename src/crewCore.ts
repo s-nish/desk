@@ -7,6 +7,18 @@ import type { Agent } from "./types";
 /** How much a crew may do without asking the user. */
 export type CrewPermission = "full" | "auto" | "ask" | "readonly";
 
+/** Jobs the user can give a fixed agent. Anything not set is the lead's choice. */
+export type CrewRole = "coder" | "reviewer";
+export const CREW_ROLES: CrewRole[] = ["coder", "reviewer"];
+
+/** The agent, account, model and effort for a job. Empty model or effort means the agent's own default. */
+export interface CrewSeat {
+  tool: Agent;
+  accountId: string;
+  model: string;
+  effort: string;
+}
+
 /** Where a crew member is, as the lead and the board see it. */
 export type MemberState = "queued" | "starting" | "running" | "waiting" | "done" | "failed" | "stopped" | "interrupted";
 
@@ -19,6 +31,9 @@ export interface CrewMember {
   model: string;
   effort: string;
   readonly: boolean;
+  role?: CrewRole;
+  /** The user set this role's agent: its model and effort apply even when empty (the agent's default). */
+  pinned?: boolean;
   /** The task it was given, kept until it starts (queued) and for the board. */
   task: string;
   state: MemberState;
@@ -43,6 +58,8 @@ export interface Crew {
   allowed: string[];
   maxParallel: number;
   permission: CrewPermission;
+  /** Agents the user picked for a job. Crews saved before roles have none. */
+  roles?: Partial<Record<CrewRole, CrewSeat>>;
   members: CrewMember[];
   /** The lead's own one-line status for the user (`desk crew report`). */
   status: string;
@@ -70,6 +87,27 @@ export function memberMode(tool: Agent, permission: CrewPermission, readonly: bo
   if (tool === "claude") return ro ? "plan" : permission === "full" ? "bypassPermissions" : permission === "auto" ? "acceptEdits" : "default";
   if (tool === "codex") return ro ? "read-only" : permission === "full" ? "danger-full-access" : "workspace-write";
   return ""; // ACP agents: their own default mode, always in a worktree (crew.ts refuses them read-only).
+}
+
+/** Who a spawn gets. A role the user set wins over whatever flags the lead passed;
+ *  otherwise the lead's own choice. A string is the reason it can't start. */
+export function resolveSeat(
+  roles: Crew["roles"],
+  asked: { role: string; agent: string; account: string; model: string; effort: string },
+): { role?: CrewRole; seat?: CrewSeat; agent: string; account: string; model: string; effort: string } | string {
+  const { role: wanted, ...own } = asked;
+  if (!wanted) return own.agent ? own : "Pick an --agent (desk crew agents lists them), or a --role.";
+  const role = CREW_ROLES.find((r) => r === wanted.toLowerCase());
+  if (!role) return `Unknown role "${wanted}". Use one of: ${CREW_ROLES.join(", ")}.`;
+  const seat = roles?.[role];
+  if (seat) return { role, seat, agent: seat.tool, account: seat.accountId, model: seat.model, effort: seat.effort };
+  return own.agent ? { role, ...own } : `The user left the ${role} to you: add an --agent (desk crew agents lists them).`;
+}
+
+/** The model and effort a member's chat is opened with. Pinned choices apply even when
+ *  empty; otherwise an empty one leaves the account's default alone. */
+export function memberChoice(m: Pick<CrewMember, "model" | "effort" | "pinned">): { model?: string; effort?: string } {
+  return { ...(m.model || m.pinned ? { model: m.model } : {}), ...(m.effort || m.pinned ? { effort: m.effort } : {}) };
 }
 
 interface ChatLike {
@@ -151,17 +189,22 @@ export function reportText(changed: MemberView[], all: MemberView[], label: (too
 }
 
 /** What the lead is told, on top of the user's goal. */
-export function leadInstructions(opts: { maxParallel: number; permission: CrewPermission; agents: string }) {
+export function leadInstructions(opts: { maxParallel: number; permission: CrewPermission; agents: string; roles?: Partial<Record<CrewRole, string>> }) {
+  const set = CREW_ROLES.filter((r) => opts.roles?.[r]);
   return [
     "You are a crew lead inside Desk, a macOS app for coding agents. You plan and delegate; your crew does the work.",
     "Your crew are other coding agents (Claude Code, Codex, Gemini CLI and others) that Desk runs with the user's own accounts.",
     "Control them only with the `desk crew` shell command:",
-    "  desk crew agents | desk crew spawn --name <short-name> --agent <agent> [--account <name>] [--model <id>] [--readonly] -- \"<task>\"",
+    "  desk crew agents | desk crew spawn --name <short-name> --agent <agent> [--role coder|reviewer] [--account <name>] [--model <id>] [--effort <level>] [--readonly] -- \"<task>\"",
     "  desk crew send <name> -- \"<message>\" | desk crew list | desk crew read <name> [--full] | desk crew stop <name> | desk crew report \"<one line>\"",
     "How to work:",
     "1. Read enough of the project to plan. Split the goal into independent tasks; each crew member gets its own git worktree and branch, so tasks must not depend on each other's unmerged edits.",
     `2. Spawn crew with complete, self-contained tasks (what to change, how to verify, and to commit on its branch when done). At most ${opts.maxParallel} run at once; more are queued.`,
     "3. Pick agents on purpose: e.g. one for implementation, a different one for tests or review. Use --readonly for audits and research.",
+    ...(set.length ? [
+      `The user chose who does these jobs: ${set.map((r) => `${r} = ${opts.roles![r]}`).join("; ")}.`,
+      `Always spawn those jobs with ${set.map((r) => `--role ${r}`).join(" or ")} and without --agent, --account, --model or --effort: Desk fills them in.${set.includes("coder") ? " Every implementation task is a coder." : ""}${set.includes("reviewer") ? " When an implementation finishes, spawn a reviewer to review its branch before you call it ready; name the branch in its task." : ""}`,
+    ] : []),
     "4. After spawning, END YOUR TURN. Do not poll or sleep. Desk wakes you with a <crew-report> message when crew finish, fail, or need the user.",
     "5. On a report: check results (desk crew read, git diff on their branches), send follow-ups or spawn fixes, or finish.",
     "6. Never merge branches or push yourself. When work is ready, tell the user which branches to review and merge.",

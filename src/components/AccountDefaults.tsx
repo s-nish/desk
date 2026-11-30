@@ -1,41 +1,23 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import { TOOL_LABEL, useDesk } from "../store";
-import { CLAUDE_EFFORTS, CLAUDE_MODELS, loadCodexModelsFor, optionsKey, probeAcpOptions, useChats } from "../chat";
+import { probeAcpOptions } from "../chat";
+import { EFFORT_LABEL, choicesFor, useModelCatalogs } from "../modelChoices";
 import { isAcpAgent } from "../acp";
 import type { Account } from "../types";
-
-const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", minimal: "Minimal", none: "None" };
 
 /** The model and effort an account's new chats start with. Each chat can still change them. */
 export function AccountDefaults({ account }: { account: Account }) {
   const kind = account.kind;
-  const codexModels = useChats((s) => s.codexModels[account.dir ?? ""]);
-  const acp = useChats((s) => (isAcpAgent(kind) ? s.acpOptions[optionsKey(kind, account.dir)] : undefined));
+  useModelCatalogs([account]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const update = (patch: Partial<Account>) => useDesk.getState().updateAccount(account.id, patch);
 
-  useEffect(() => {
-    // Codex's catalog is a file in its folder: cheap to read.
-    if (kind === "codex") void loadCodexModelsFor(account.dir);
-  }, [kind, account.dir]);
-
   if (kind === "github") return null;
 
-  let models: { id: string; label: string }[] = [];
-  let efforts: { id: string; label: string }[] = [];
-  if (kind === "claude") {
-    models = CLAUDE_MODELS.filter((m) => m.id).map((m) => ({ id: m.id, label: m.label }));
-    efforts = CLAUDE_EFFORTS.map((e) => ({ id: e, label: EFFORT_LABEL[e] ?? e }));
-  } else if (kind === "codex") {
-    models = (codexModels ?? []).map((m) => ({ id: m.id, label: m.label }));
-    const list = codexModels?.find((m) => m.id === account.model)?.efforts ?? ["low", "medium", "high", "xhigh"];
-    efforts = list.map((e) => ({ id: e, label: EFFORT_LABEL[e] ?? e }));
-  } else if (acp) {
-    models = (acp.find((o) => o.category === "model")?.choices ?? []).map((c) => ({ id: c.value, label: c.name }));
-    efforts = (acp.find((o) => o.category === "thought_level")?.choices ?? []).map((c) => ({ id: c.value, label: c.name }));
-  }
+  const offered = choicesFor(account, account.model ?? "");
+  let { models, efforts } = offered;
   // A saved choice the list no longer has still shows, so it isn't silently dropped.
   if (account.model && !models.some((m) => m.id === account.model)) models = [{ id: account.model, label: account.model }, ...models];
   if (account.effort && !efforts.some((e) => e.id === account.effort)) efforts = [{ id: account.effort, label: EFFORT_LABEL[account.effort] ?? account.effort }, ...efforts];
@@ -46,7 +28,7 @@ export function AccountDefaults({ account }: { account: Account }) {
     setError("");
     probeAcpOptions(kind, account).catch((e) => setError(e instanceof Error ? e.message : String(e))).finally(() => setLoading(false));
   };
-  const needsLoad = isAcpAgent(kind) && !acp;
+  const needsLoad = offered.needsLoad;
 
   return (
     <div className="account-defaults">
@@ -68,7 +50,7 @@ export function AccountDefaults({ account }: { account: Account }) {
       )}
       {isAcpAgent(kind) && (
         <button className="text-button account-defaults-load" disabled={loading} onClick={load} title={`Starts ${TOOL_LABEL[kind]} for a moment to ask which models it offers`}>
-          {loading ? <LoaderCircle size={12} className="is-spinning" /> : <RefreshCw size={12} />}{acp ? "Refresh models" : "Load models"}
+          {loading ? <LoaderCircle size={12} className="is-spinning" /> : <RefreshCw size={12} />}{needsLoad ? "Load models" : "Refresh models"}
         </button>
       )}
       {error && <p className="account-defaults-error">{error}</p>}

@@ -32,6 +32,37 @@ check("modes follow the crew permission", () => {
   assert.equal(core.memberMode("gemini", "ask", false), "");
 });
 
+check("a role the user set wins over the lead's flags", () => {
+  const roles = { coder: { tool: "codex", accountId: "acc1", model: "gpt-6.2-astra", effort: "medium" } };
+  const ask = (over) => ({ role: "", agent: "", account: "", model: "", effort: "", ...over });
+  const seat = core.resolveSeat(roles, ask({ role: "coder", agent: "claude", model: "opus", effort: "max" }));
+  assert.deepEqual([seat.agent, seat.account, seat.model, seat.effort, seat.role], ["codex", "acc1", "gpt-6.2-astra", "medium", "coder"]);
+  assert.ok(seat.seat);
+  // A role left to the lead needs an agent, and uses the lead's flags.
+  assert.match(core.resolveSeat(roles, ask({ role: "reviewer" })), /left the reviewer to you/);
+  const own = core.resolveSeat(roles, ask({ role: "reviewer", agent: "claude", model: "opus" }));
+  assert.deepEqual([own.agent, own.model, own.role, own.seat], ["claude", "opus", "reviewer", undefined]);
+  assert.match(core.resolveSeat(roles, ask({ role: "boss" })), /Unknown role/);
+  // Crews saved before roles.
+  assert.equal(core.resolveSeat(undefined, ask({ agent: "codex" })).agent, "codex");
+  assert.match(core.resolveSeat(undefined, ask({})), /Pick an --agent/);
+});
+
+check("a pinned default overrides the account's; an unpinned one doesn't", () => {
+  assert.deepEqual(core.memberChoice(member({ pinned: true })), { model: "", effort: "" });
+  assert.deepEqual(core.memberChoice(member({})), {});
+  assert.deepEqual(core.memberChoice(member({ model: "opus" })), { model: "opus" });
+});
+
+check("the lead hears about roles only when the user set them", () => {
+  const base = { maxParallel: 3, permission: "full", agents: "claude/Personal" };
+  assert.doesNotMatch(core.leadInstructions(base), /The user chose who does/);
+  const text = core.leadInstructions({ ...base, roles: { coder: "Codex gpt-6.2-astra", reviewer: "Claude Code opus" } });
+  assert.match(text, /coder = Codex gpt-6\.2-astra; reviewer = Claude Code opus/);
+  assert.match(text, /--role coder or --role reviewer/);
+  assert.match(text, /review its branch/);
+});
+
 check("state from the chat", () => {
   const user = { kind: "user", text: "go" };
   assert.equal(core.stateOf({ status: "running", items: [user] }, "starting"), "running");

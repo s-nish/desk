@@ -1,13 +1,19 @@
 import { useEffect, useRef } from "react";
 import { useDesk } from "../store";
 import { resolvedTheme } from "../appearance";
-import { PIXEL_THEMES } from "../themeCatalog";
+import { CLEAN_THEMES, PIXEL_THEMES } from "../themeCatalog";
 
 /** Whether the resolved theme uses the full pixel styling layer (serif display,
- *  pill buttons). The backdrop itself shows on every theme. */
+ *  pill buttons). The backdrop itself shows on every theme but the clean ones. */
 export function usePixelTheme() {
   useDesk((s) => s.preferences.theme);
   return PIXEL_THEMES.has(resolvedTheme());
+}
+
+/** Whether the resolved theme has the pixel backdrop. */
+export function useBackdrop() {
+  useDesk((s) => s.preferences.theme);
+  return !CLEAN_THEMES.has(resolvedTheme());
 }
 
 /** "#0297de" / "rgb(2, 151, 222)" -> "2, 151, 222". */
@@ -26,7 +32,7 @@ function rgbOf(color: string): string | null {
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
 
 /**
- * Backdrop for every theme: a glow over a warm base, vertical light streaks and
+ * Backdrop for every theme but the clean ones: a glow over a warm base, vertical light streaks and
  * slowly rolling pixel waves (2D canvas). Colors come from the theme's CSS
  * variables (--wave-rgb, --spark-rgb, --wave-alpha), read at draw time.
  *
@@ -35,6 +41,10 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => 
  * hidden, and draws one still frame when animation is off or reduce motion is on.
  */
 export function Ambient({ variant = "full" }: { variant?: "full" | "strip" }) {
+  return useBackdrop() ? <Backdrop variant={variant} /> : null;
+}
+
+function Backdrop({ variant }: { variant: "full" | "strip" }) {
   const theme = useDesk((s) => s.preferences.theme);
   const animated = useDesk((s) => s.preferences.animatedBackground);
   const reduceMotion = useDesk((s) => s.preferences.reduceMotion);

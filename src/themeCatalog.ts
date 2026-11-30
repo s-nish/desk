@@ -8,6 +8,7 @@ export const THEMES = [
   { id: "aurora-light", name: "Aurora Light", description: "Pale mint, teal waves, a warm horizon.", bg: "#F7FDFB", surface: "#ECF8F4", accent: "#0F766E", light: true },
   { id: "snow", name: "Snow", description: "Black on white, graphite pixels, one cantaloupe spark.", bg: "#FCFCFC", surface: "#F4F4F4", accent: "#111111", light: true },
   { id: "onyx", name: "Onyx", description: "White on black, silver pixels, one cantaloupe spark.", bg: "#050505", surface: "#0C0C0C", accent: "#F4F4F4", light: false },
+  { id: "carbon", name: "Carbon", description: "Soft charcoal panels on near-black.", bg: "#191919", surface: "#0E0E0E", accent: "#F0F0F0", light: false },
   { id: "black", name: "Black", description: "Pure black. Crisp white.", bg: "#000000", surface: "#0b0b0b", accent: "#fafafa", light: false },
   { id: "obsidian", name: "Obsidian", description: "Deep ink. Quiet separation.", bg: "#101010", surface: "#171717", accent: "#f5f5f5", light: false },
   { id: "graphite-refined", name: "Graphite", description: "Balanced charcoal.", bg: "#202020", surface: "#282828", accent: "#f5f5f5", light: false },
@@ -31,6 +32,9 @@ export const THEMES = [
 ] as const;
 
 export type ThemeId = (typeof THEMES)[number]["id"];
+
+/** Themes with rounded panels on a darker frame, and no lines or glows around them. */
+export const CLEAN_THEMES: ReadonlySet<string> = new Set(["carbon"]);
 
 /** Themes with the animated pixel backdrop, serif display type and pill buttons. */
 export const PIXEL_THEMES: ReadonlySet<string> = new Set(["electric", "electric-light", "ember", "ember-light", "aurora", "aurora-light", "snow", "onyx"]);
