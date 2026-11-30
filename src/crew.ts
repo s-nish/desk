@@ -32,6 +32,18 @@ export const useCrews = create<{ crews: Record<string, Crew> }>(() => ({ crews: 
 /** The crew member shown in the board's peek, by chat id (the board shows the list when none). */
 export const useCrewPeek = create<{ chatId: string | null }>(() => ({ chatId: null }));
 
+const UNTRUSTED = "Crews only run in projects you trust.";
+
+/** Whether a crew (and one of its members) may run. Trust can change after a crew is
+ *  saved, and a worktree and its project are marked separately, so each place counts. */
+function trustedCrew(crew: Crew, m?: CrewMember) {
+  const { projects } = useDesk.getState();
+  const ids = [crew.projectId, m?.projectId, m?.chatId && useChats.getState().chats[m.chatId]?.projectId];
+  const places = projects.filter((p) => ids.includes(p.id));
+  const paths = [...places.map((p) => p.path), m?.cwd, m?.chatId && useChats.getState().chats[m.chatId]?.cwd];
+  return !places.some((p) => p.untrusted) && !paths.some((path) => path && untrustedPath(path));
+}
+
 /** A member's chat, reopened from its saved session when it isn't open (Desk restarted,
  *  or an older build closed it). Null when there's nothing to reopen. */
 export function memberChat(leadId: string, name: string): string | null {
@@ -39,6 +51,8 @@ export function memberChat(leadId: string, name: string): string | null {
   const m = crew?.members.find((x) => x.name === name);
   if (!crew || !m) return null;
   if (m.chatId && useChats.getState().chats[m.chatId]) return m.chatId;
+  // It would come back with the crew's permissions, which may be full access.
+  if (!trustedCrew(crew, m)) return null;
   const account = useDesk.getState().accounts.find((a) => a.id === m.accountId);
   const project = useDesk.getState().projects.find((p) => p.id === (m.projectId ?? crew.projectId));
   if (!account || !project || !m.sessionId) return null;
@@ -57,8 +71,17 @@ export function memberChat(leadId: string, name: string): string | null {
   return chatId;
 }
 
+/** Says so if a member can't run because something it uses isn't trusted. */
+function refused(leadId: string, name: string) {
+  const crew = useCrews.getState().crews[leadId];
+  if (!crew || trustedCrew(crew, crew.members.find((m) => m.name === name))) return false;
+  useDesk.getState().toast(UNTRUSTED);
+  return true;
+}
+
 /** Picks an interrupted member back up where it stopped. */
 export function resumeMember(leadId: string, name: string) {
+  if (refused(leadId, name)) return;
   const chatId = memberChat(leadId, name);
   if (!chatId) { useDesk.getState().toast(`${name} has no saved conversation to resume.`); return; }
   const chat = useChats.getState().chats[chatId];
@@ -69,7 +92,7 @@ export function resumeMember(leadId: string, name: string) {
 export function peekMember(leadId: string, name: string) {
   const chatId = memberChat(leadId, name);
   if (chatId) peek(chatId);
-  else useDesk.getState().toast(`${name} hasn't started yet.`);
+  else if (!refused(leadId, name)) useDesk.getState().toast(`${name} hasn't started yet.`);
 }
 
 /** Shows a crew member's chat beside whatever is on screen, without opening a tab. */
@@ -205,7 +228,7 @@ export function startCrew(setup: CrewSetup) {
   if (!project) return null;
   const root = rootProject(project);
   // Someone else's checkout stays read-only; a crew would get around that, so none there.
-  if (root.untrusted || untrustedPath(root.path)) { desk().toast("Crews only run in projects you trust."); return null; }
+  if (root.untrusted || untrustedPath(root.path)) { desk().toast(UNTRUSTED); return null; }
   const { tool, ...seat } = setup.lead;
   const leadId = newLead(root.id, tool, seat, NEW_CREW);
   if (!leadId) return null;
@@ -257,6 +280,8 @@ export function openCrew(leadId: string): string | null {
   const crew = crews()[leadId];
   const project = desk().projects.find((p) => p.id === crew?.projectId);
   if (!crew || !project) return null;
+  // A chat that's already open is only shown. (History opens an untrusted one, without its crew.)
+  if (!chats()[leadId] && !trustedCrew(crew)) { desk().toast(UNTRUSTED); return null; }
   if (desk().preferences.uiMode !== "chat") desk().setPreferences({ uiMode: "chat" });
   if (chats()[leadId]) {
     useChats.getState().select(leadId);
@@ -264,7 +289,6 @@ export function openCrew(leadId: string): string | null {
     return leadId;
   }
   if (crew.fresh || !crew.leadSession) {
-    if (project.untrusted || untrustedPath(project.path)) { desk().toast("Crews only run in projects you trust."); return null; }
     const chatId = newLead(project.id, crew.leadTool, crew.lead, crew.title ?? NEW_CREW);
     if (chatId) adopt(crew, chatId);
     return chatId;
@@ -413,6 +437,7 @@ function pump(leadId: string): string[] {
 }
 
 function launch(crew: Crew, m: CrewMember) {
+  if (!trustedCrew(crew, m)) { patchMember(crew.leadId, m.name, { state: "failed" }); return; }
   const account = desk().accounts.find((a) => a.id === m.accountId) ?? projectAccount(desk().accounts, desk().projects.find((p) => p.id === crew.projectId), m.tool);
   const readonly = m.readonly || crew.permission === "readonly";
   const chatId = newBackgroundChat(crew.projectId, m.tool, account, {
@@ -431,6 +456,7 @@ function launch(crew: Crew, m: CrewMember) {
 
 /** A follow-up for a member: sent now, queued behind its turn, or (after a restart) resumed. */
 function followUp(crew: Crew, m: CrewMember, text: string): Answer {
+  if (!trustedCrew(crew, m)) return no("Crews only run in projects the user trusts.");
   let chat = m.chatId ? chats()[m.chatId] : undefined;
   if (!chat && m.state === "queued") {
     patchMember(crew.leadId, m.name, { task: `${m.task}\n\n${text}` });
@@ -570,7 +596,8 @@ function bindReopened() {
   for (const chat of Object.values(chats())) {
     if (chat.crew || !chat.sessionId) continue;
     const crew = saved.find((c) => c.leadTool === chat.tool && c.leadSession === chat.sessionId);
-    if (!crew) continue;
+    // Not where it isn't trusted: that chat stays an ordinary, restricted one.
+    if (!crew || !trustedCrew(crew) || untrustedPath(chat.cwd)) continue;
     // Its own model and effort, not the account's defaults. Permissions start over, as in any chat.
     useChats.getState().patch(chat.id, { crew: { role: "lead" }, ...(crew.lead ? { model: crew.lead.model, effort: crew.lead.effort } : {}) });
     adopt(crew, chat.id);
