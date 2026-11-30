@@ -111,11 +111,7 @@ impl ChatManager {
         }
         cmd.stdin(if opts.stdin { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            // Its own process group, so stopping it also stops the tools it started.
-            cmd.process_group(0);
-        }
+        crate::pty::own_session(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| format!("couldn't start {shell}: {e}"))?;
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let stdout = child.stdout.take().ok_or("no stdout")?;
@@ -358,6 +354,32 @@ pub fn read_image(path: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only means something when the tests run in a terminal, as Desk does under
+    /// `npm run dev:app`: `script -q /dev/null cargo test --lib starts_from_a_terminal`.
+    #[test]
+    fn starts_from_a_terminal() {
+        let manager = Arc::new(ChatManager::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let opts = ChatOpts {
+            cwd: "/".into(),
+            args: vec!["echo".into(), "{\"started\":true}".into()],
+            env: HashMap::new(),
+            unset: vec![],
+            stdin: true,
+        };
+        let id = manager.spawn(opts, move |line| drop(tx.lock().unwrap().send(line))).unwrap();
+        let first = rx.recv_timeout(std::time::Duration::from_secs(15));
+        if first.is_err() {
+            // SIGKILL: a suspended shell wouldn't act on SIGTERM.
+            let pid = manager.running.lock().unwrap().get(&id).map(|r| r.child.id() as i32);
+            if let Some(pid) = pid {
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
+        }
+        assert_eq!(first.as_deref(), Ok("{\"started\":true}"));
+    }
 
     #[test]
     fn shortens_long_text_on_a_char_boundary() {

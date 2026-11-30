@@ -86,6 +86,19 @@ pub fn connection_script(opts: &SpawnOpts, command: &str) -> Result<String, Stri
     Ok(format!("{}\n{command}", crate::ssh::askpass_exports(id, session)?))
 }
 
+/// Runs `cmd` in a session of its own, away from any terminal Desk was started from
+/// (`npm run dev:app`). An interactive shell in a background group of that terminal
+/// is suspended before it runs anything. The session is also a process group with
+/// the child's pid, so stopping the group stops the tools it started too.
+#[cfg(unix)]
+pub(crate) fn own_session(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // Not with process_group(0): setsid fails for a process that already leads a group.
+    unsafe {
+        cmd.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
+}
+
 pub fn user_shell() -> String {
     std::env::var("SHELL")
         .ok()
