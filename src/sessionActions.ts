@@ -4,7 +4,7 @@
 import { TOOL_LABEL, useDesk } from "./store";
 import { ipc, errorText } from "./ipc";
 import { closeTab } from "./actions";
-import { closeChat, forgetAcp, useChats, type Chat } from "./chat";
+import { chatExtras, closeChat, forgetAcp, useChats, type Chat } from "./chat";
 import { isAcpAgent } from "./acp";
 import type { Agent, AgentSession } from "./types";
 
@@ -78,9 +78,11 @@ export function deleteConversation(t: Target) {
     confirm: "Delete",
     danger: true,
     onConfirm: async () => {
+      // A lead's crew goes with it; its chat can then close like any other.
+      chatExtras.leadDeleted(t.tool, t.chat?.id, id);
       // Stop and close everything showing this conversation first.
       for (const c of Object.values(useChats.getState().chats)) {
-        if (c === t.chat || (id && c.tool === t.tool && c.sessionId === id)) closeChat(c.id);
+        if (c.id === t.chat?.id || (id && c.tool === t.tool && c.sessionId === id)) closeChat(c.id);
       }
       if (id) {
         for (const tab of useDesk.getState().tabs) {

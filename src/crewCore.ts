@@ -48,8 +48,16 @@ export interface CrewMember {
 }
 
 export interface Crew {
-  /** The lead's chat id. */
+  /** Stays the same across restarts, unlike leadId. Crews saved by older versions have none. */
+  id?: string;
+  /** The lead's chat id, or "saved:…" while its chat isn't open after a restart. */
   leadId: string;
+  /** The lead's chat title, kept for when that chat isn't open. */
+  title?: string;
+  /** What the lead runs on (its tool is leadTool), to open it the same way again. */
+  lead?: { accountId: string; model: string; effort: string };
+  /** When the lead last started or finished a turn. */
+  updatedAt?: number;
   /** Proves a `desk crew` request came from the lead. Given only to the lead's process. */
   token: string;
   /** The project the crew works in (its root, not a worktree). */
@@ -61,7 +69,8 @@ export interface Crew {
   /** Agents the user picked for a job. Crews saved before roles have none. */
   roles?: Partial<Record<CrewRole, CrewSeat>>;
   members: CrewMember[];
-  /** Set until the user's first message. Not saved until then: there's nothing to reopen. */
+  /** Set until the user's first message: there's no conversation yet, so opening it again
+   *  starts a new chat with the same setup. */
   fresh?: boolean;
   /** The lead's own one-line status for the user (`desk crew report`). */
   status: string;
@@ -73,6 +82,24 @@ export interface Crew {
 
 export const MAX_MEMBERS = 20;
 export const MAX_PARALLEL = 8;
+
+/** What a crew is up to, in a few words, for the sidebar. `thinking` is the lead mid-turn. */
+export function crewLine(crew: Crew, thinking: boolean): string {
+  const named = (list: CrewMember[], one: string, many: string) =>
+    list.length === 1 ? `${list[0].name} ${one}` : list.length === 2 ? `${list[0].name} and ${list[1].name} ${many}` : `${list.length} crew ${many}`;
+  const is = (...states: MemberState[]) => crew.members.filter((m) => states.includes(m.state));
+  const waiting = is("waiting"), working = is("starting", "running"), failed = is("failed"), interrupted = is("interrupted");
+  if (waiting.length) return named(waiting, "needs you", "need you");
+  if (working.length) return named(working, "is working", "are working");
+  if (thinking) return "Lead is thinking";
+  if (crew.fresh) return "Not started yet";
+  if (interrupted.length) return named(interrupted, "was interrupted", "were interrupted");
+  if (failed.length) return named(failed, "failed", "failed");
+  return crew.status || (crew.members.length && crew.members.every((m) => m.state === "done") ? "All done" : "Ready");
+}
+
+/** When anything last happened in a crew. */
+export const crewUpdated = (crew: Crew) => Math.max(crew.createdAt, crew.updatedAt ?? 0, ...crew.members.map((m) => m.updatedAt));
 
 /** Crew names: short, lowercase, letters, digits and dashes. Also used as file names. */
 export function cleanName(raw: string): string | null {

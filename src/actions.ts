@@ -730,6 +730,15 @@ export async function addProjectsFromDialog() {
   await addProjectPaths(Array.isArray(picked) ? picked : [picked]);
 }
 
+/** Asks for one folder and adds it to Desk. Null if none was picked or it can't be read. */
+export async function addProjectFromDialog(title: string): Promise<Project | null> {
+  const picked = await openDialog({ directory: true, multiple: false, title });
+  const path = Array.isArray(picked) ? picked[0] : picked;
+  if (!path) return null;
+  if (!(await addProjectPaths([path]))) { desk().toast("Desk can't open that folder.", "error"); return null; }
+  return desk().projects.find((p) => p.path === path) ?? null;
+}
+
 export function removeProject(projectId: string) {
   const s = desk();
   const project = s.projects.find((p) => p.id === projectId);

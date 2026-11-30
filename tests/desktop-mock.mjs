@@ -18,7 +18,7 @@ export function mockDesktop() {
       if (cmd === 'state_load_main') return window.testMainState ?? JSON.parse(localStorage.getItem('test-state') || 'null');
       if (cmd === 'window_new') return 'w-new';
       if (cmd === 'window_labels') return window.testWindowLabels ?? [];
-      if (cmd === 'plugin:dialog|open') return ['/demo/studio'];
+      if (cmd === 'plugin:dialog|open') return window.testPick ?? ['/demo/studio'];
       if (cmd === 'accounts_detect') return JSON.parse(localStorage.getItem('test-detected') || '[]');
       if (cmd === 'account_usage') return [];
       if (cmd === 'tool_installed') return (args.bins || []).some((b) => ['claude', 'codex'].includes(b));
@@ -74,6 +74,8 @@ export function mockDesktop() {
       if (cmd === 'pty_spawn') return window.testCalls.filter((c) => c.cmd === 'pty_spawn').length;
       if (cmd === 'fs_read') { if (!(args.path in files)) throw 'File not found'; return { content: files[args.path], mtime: 1 }; }
       if (cmd === 'fs_write') { files[args.path] = args.content; localStorage.setItem('test-files', JSON.stringify(files)); return 1; }
+      if (cmd === 'git_status' && args.root === '/demo/plain') throw 'not a git repository';
+      if (cmd === 'git_status' && args.root === '/demo/empty') return { root: args.root, branch: 'main', changes: [], upstream: null, ahead: 0, behind: 0, lastCommit: null };
       if (cmd === 'git_status') return { root: '/demo/studio', branch: 'main', changes: committed ? [] : [{ path: 'a.ts', originalPath: null, index: staged ? 'M' : ' ', worktree: staged ? ' ' : 'M' }] };
       if (cmd === 'git_diff') return 'diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n-old\n+new\n';
       if (cmd === 'git_stage') { staged = args.staged; return; }

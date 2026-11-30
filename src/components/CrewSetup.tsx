@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
-import { Check, ChevronDown, Code, Compass, Minus, Plus, ScanSearch } from "lucide-react";
-import { AGENTS, TOOL_LABEL, limitKey, useDesk } from "../store";
-import { rootProject } from "../actions";
+import { useEffect, useMemo, useState } from "react";
+import { Check, ChevronDown, Code, Compass, Folder, FolderPlus, Minus, Plus, ScanSearch } from "lucide-react";
+import { AGENTS, TOOL_LABEL, limitKey, projectTree, useDesk } from "../store";
+import { addProjectFromDialog, rootProject, untrustedPath } from "../actions";
+import { ipc } from "../ipc";
 import { probeAcpOptions } from "../chat";
 import { startCrew, type CrewPermission, type CrewRole, type CrewSeat } from "../crew";
 import { MAX_PARALLEL } from "../crewCore";
@@ -10,7 +11,7 @@ import { EFFORT_LABEL, choicesFor, useModelCatalogs } from "../modelChoices";
 import { Shell } from "./Modals";
 import { ToolLogo } from "./ToolLogo";
 import { openMenu } from "./Menu";
-import type { Account, Agent } from "../types";
+import type { Account, Agent, Project } from "../types";
 
 const PERMISSIONS: { id: CrewPermission; label: string; hint: string }[] = [
   { id: "full", label: "Full access", hint: "Claude Code and Codex can run any command on this Mac without asking; other agents keep their own rules. Nothing merges without you." },
@@ -29,10 +30,31 @@ const seatOn = (a: Account): CrewSeat => ({ tool: a.kind as Agent, accountId: a.
 
 const accountName = (a: Account) => `${TOOL_LABEL[a.kind]} · ${a.name}`;
 
-/** "New crew": who does what, and how freely. What to do is said in the lead's chat. */
-export function CrewSetup({ projectId }: { projectId: string }) {
-  const project = useDesk((s) => s.projects.find((p) => p.id === projectId));
-  const root = project ? rootProject(project) : undefined;
+const trusted = (p: Project) => !p.untrusted && !untrustedPath(p.path);
+
+/** Whether crew can make changes in a folder: each works in its own Git worktree, which
+ *  needs a repository with a commit. */
+function useGitReady(path: string | undefined) {
+  const [result, setResult] = useState<{ path: string; state: "ready" | "none" | "empty" } | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    const done = (state: "ready" | "none" | "empty") => { if (live) setResult({ path, state }); };
+    ipc.gitStatus(path).then((s) => done(s.lastCommit === null ? "empty" : "ready"), () => done("none"));
+    return () => { live = false; };
+  }, [path]);
+  return result && result.path === path ? result.state : "checking";
+}
+
+/** "New crew": where, who does what, and how freely. What to do is said in the lead's chat.
+ *  Without a project, it's the user's to choose. */
+export function CrewSetup({ projectId }: { projectId?: string }) {
+  const [chosen, setChosen] = useState(projectId);
+  const projects = useDesk((s) => s.projects);
+  const project = projects.find((p) => p.id === chosen);
+  const found = project && rootProject(project);
+  const root = found && trusted(found) ? found : undefined;
+  const git = useGitReady(root?.path);
   const accounts = useDesk((s) => s.accounts);
   const limits = useDesk((s) => s.limits);
   const agentAccounts = useMemo(() => accounts.filter((a) => (AGENTS as string[]).includes(a.kind)), [accounts]);
@@ -50,17 +72,33 @@ export function CrewSetup({ projectId }: { projectId: string }) {
   const [allowed, setAllowed] = useState<string[]>(agentAccounts.map((a) => a.id));
   const [parallel, setParallel] = useState(4);
   const [permission, setPermission] = useState<CrewPermission>("full");
-  if (!root) return null;
   // Desk can only hold Claude Code and Codex to read-only.
   const blocked = (tool: Account["kind"]) => permission === "readonly" && isAcpAgent(tool as Agent);
   const usable = agentAccounts.filter((a) => allowed.includes(a.id) && !blocked(a.kind));
   const badRole = ROLES.find((r) => { const seat = roles[r.id]; return seat && blocked(seat.tool); });
-  const ready = !!lead && usable.length > 0 && !badRole;
-  const problem = badRole ? `${badRole.title}: ${TOOL_LABEL[roles[badRole.id]!.tool]} can't be read-only. Pick Claude Code or Codex.` : !usable.length ? "Let the lead use at least one account." : "";
+  const noGit = root && permission !== "readonly" && (git === "none" || git === "empty");
+  const ready = !!root && !!lead && usable.length > 0 && !badRole && !noGit;
+  const problem = noGit ? `${root.name} ${git === "none" ? "isn't a Git repository" : "has no commits yet"}. Crew need a repository with a commit to make changes. Set that up first, or choose Read-only.` : badRole ? `${badRole.title}: ${TOOL_LABEL[roles[badRole.id]!.tool]} can't be read-only. Pick Claude Code or Codex.` : !usable.length ? "Let the lead use at least one account." : "";
   const toggle = (id: string) => setAllowed((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
 
+  const pickProject = (at: Element) => openMenu(at, [
+    ...projectTree(projects).map((t) => t.root).filter(trusted).map((p) => ({
+      label: p.name, hint: p.path, icon: <Folder size={14} />, checked: p.id === root?.id, onSelect: () => setChosen(p.id),
+    })),
+    { separator: true },
+    {
+      label: "Choose a folder…",
+      icon: <FolderPlus size={14} />,
+      onSelect: () => void addProjectFromDialog("Choose a folder for the crew").then((p) => {
+        if (!p) return;
+        if (trusted(rootProject(p))) setChosen(p.id);
+        else useDesk.getState().toast("Crews only run in projects you trust.");
+      }),
+    },
+  ]);
+
   const submit = () => {
-    if (!ready || !lead) return;
+    if (!ready || !lead || (git === "checking" && permission !== "readonly")) return;
     const desk = useDesk.getState();
     if (desk.preferences.uiMode !== "chat") desk.setPreferences({ uiMode: "chat" });
     startCrew({ projectId: root.id, lead, roles, allowed: usable.map((a) => a.id), maxParallel: parallel, permission });
@@ -75,6 +113,19 @@ export function CrewSetup({ projectId }: { projectId: string }) {
         onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
       >
         <div className="crew-scroll">
+          <div className="crew-panel">
+            <div className="crew-seat">
+              <span className="crew-tile"><Folder size={14} /></span>
+              <span className="crew-setting-text"><strong>Project</strong><small>Where the crew works</small></span>
+              <span className="crew-picks">
+                <button type="button" className={"crew-pick" + (root ? "" : " is-ask")} autoFocus={!root} aria-label="Project" title={root?.path} onClick={(e) => pickProject(e.currentTarget)}>
+                  <span>{root ? root.name : "Choose a project or folder"}</span><ChevronDown size={12} />
+                </button>
+                {root && <small className="crew-path">{root.path}</small>}
+              </span>
+            </div>
+          </div>
+
           <div className="crew-panel">
             <SeatRow title="Lead" hint="Plans and delegates" icon={<Compass size={14} />} seat={lead} accounts={agentAccounts} left={left} onChange={(seat) => seat && setLead(seat)} />
             {ROLES.map((r) => (
@@ -120,9 +171,9 @@ export function CrewSetup({ projectId }: { projectId: string }) {
         </div>
 
         <footer className="crew-foot">
-          <span className="crew-problem" role="status">{problem}</span>
+          <span className={"crew-problem" + (root ? "" : " is-hint")} role="status">{root ? problem : "Choose where the crew works."}</span>
           <button type="button" className="crew-btn" onClick={() => useDesk.getState().setModal(null)}>Cancel</button>
-          <button type="submit" className="crew-btn is-primary" autoFocus disabled={!ready}>Create crew<kbd>⌘↵</kbd></button>
+          <button type="submit" className="crew-btn is-primary" autoFocus={!!root} disabled={!ready}>Create crew<kbd>⌘↵</kbd></button>
         </footer>
       </form>
     </Shell>

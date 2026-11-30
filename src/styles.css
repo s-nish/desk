@@ -2234,7 +2234,7 @@ body.is-resizing-rows, body.is-resizing-rows * { cursor: row-resize !important; 
 .chat-tabs { display: flex; align-items: center; gap: 4px; height: 42px; flex: none; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
 .chat-tabs-scroll { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .chat-tabs-scroll::-webkit-scrollbar { display: none; }
-.chat-tab { display: flex; align-items: center; gap: 7px; flex: 0 1 200px; min-width: 96px; height: 30px; padding: 0 5px 0 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); font-size: 13px; cursor: default; user-select: none; }
+.chat-tab { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; width: 200px; min-width: 96px; height: 30px; padding: 0 5px 0 10px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); font-size: 13px; cursor: default; user-select: none; }
 .chat-tab:hover { background: var(--bg-hover); color: var(--text); }
 .chat-tab.is-active { background: var(--bg-raised); border-color: var(--line); color: var(--text); }
 .chat-tab > svg { flex: none; }
@@ -2997,7 +2997,7 @@ body.is-resizing-rows, body.is-resizing-rows * { cursor: row-resize !important; 
    the strip above the lead's composer, reports in its chat, and the sidebar tree. */
 .crew-side-action { margin-top: 2px; }
 
-/* Setup: the goal, then who does what, then the limits. Only the middle scrolls. */
+/* Setup: where, then who does what, then the limits. Only the middle scrolls. */
 :root .modal:has(> .crew-setup) { width: min(640px, 100%); overflow: hidden; border-radius: 12px; background: var(--bg-overlay); }
 .modal:has(> .crew-setup) .modal-head { padding: 14px 12px 10px 18px; background: none; }
 :root .modal:has(> .crew-setup) .modal-head h2 { font: 500 15px/22px var(--font-ui); letter-spacing: -.01em; }
@@ -3021,6 +3021,8 @@ body.is-resizing-rows, body.is-resizing-rows * { cursor: row-resize !important; 
 .crew-pick > svg:last-child { color: var(--muted); }
 .crew-pick:is(.is-unset, .is-quiet) { color: var(--muted); }
 .crew-pick.is-quiet { flex: none; }
+.crew-pick.is-ask { background: var(--bg-press); }
+.crew-path { max-width: 100%; padding: 0 8px; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crew-pick:hover:not(:disabled) { background: var(--bg-press); color: var(--text); }
 .crew-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .crew-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -3041,6 +3043,7 @@ body.is-resizing-rows, body.is-resizing-rows * { cursor: row-resize !important; 
 .crew-seg button.is-on { background: var(--bg-press); color: var(--text); }
 .crew-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }
 .crew-problem { flex: 1; min-width: 0; color: var(--danger); font-size: 12px; }
+.crew-problem.is-hint { color: var(--muted); }
 .crew-btn { flex: none; height: 32px; padding: 0 12px; border-radius: 8px; color: var(--text-2); font-weight: 500; }
 .crew-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 .crew-btn.is-primary { background: var(--accent); color: var(--accent-ink); }
@@ -3124,12 +3127,48 @@ body.is-resizing-rows, body.is-resizing-rows * { cursor: row-resize !important; 
 
 /* Badges and the tab */
 .crew-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; color: var(--muted); background: color-mix(in srgb, var(--text) 7%, transparent); border: 0; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.crew-badge svg { flex: none; }
+.crew-badge span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-head-meta:has(.crew-badge.is-link) { flex: 0 1 auto; min-width: 0; }
+.crew-badge.is-link { min-width: 48px; }
 .crew-badge.is-link:hover:not(:disabled) { color: var(--text); }
 .crew-tab-icon { color: var(--muted); flex: none; }
 
-/* Sidebar: crew under their lead */
-.crew-tree { margin-left: 14px; padding-left: 8px; border-left: 1px solid var(--line); }
-.crew-tree-row { height: 26px; font-size: 12px; }
+/* Working: a wave across a 3×3 grid of dots */
+.dot-loader { flex: none; display: inline-grid; grid-template-columns: repeat(3, 1fr); place-items: center; }
+.dot-loader i { width: 20%; min-width: 2px; aspect-ratio: 1; border-radius: 50%; background: currentColor; opacity: .2; animation: dot-wave 1.3s ease-in-out infinite; }
+@keyframes dot-wave { 0%, 60%, 100% { opacity: .2; } 25% { opacity: 1; } }
+:root[data-motion="reduced"] .dot-loader i { animation: none; opacity: .65; }
+@media (prefers-reduced-motion: reduce) { .dot-loader i { animation: none; opacity: .65; } }
+:root { --crew-live: #5c93ff; }
+:root[data-theme="paper"] { --crew-live: #2563eb; }
+.crew-state-icon.is-running { display: inline-flex; color: var(--crew-live); }
+
+/* Sidebar: every crew, its lead on top and its members under it */
+.side-section.crews { flex: 0 1 auto; max-height: 45%; }
+.side-section.crews .side-scroll { flex: 0 1 auto; padding-bottom: 6px; }
+.crew-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; cursor: default; transition: background-color var(--dur-fast) var(--ease-out); }
+.crew-row:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.crew-row.is-active { background: color-mix(in srgb, var(--text) 9%, transparent); }
+.crew-avatar { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+.crew-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.crew-row-top, .crew-row-sub { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; }
+.crew-row-top strong { min-width: 0; color: var(--text); font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-row-top .chat-row-time { margin-left: auto; }
+.crew-row-sub { color: var(--muted); font-size: 12px; }
+.crew-row-sub > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-row-sub b { font-weight: 400; color: var(--text-2); }
+.crew-fold { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; color: var(--muted); }
+.crew-fold:hover { color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); }
+.crew-fold svg { transform: rotate(-90deg); transition: transform var(--dur) var(--ease-out); }
+.crew-fold.is-open svg { transform: none; }
+.crew-row .row-more { display: none; flex: none; width: 20px; height: 18px; margin-left: auto; border-radius: 5px; color: var(--muted); opacity: 1; }
+.crew-row:is(:hover, :focus-within) .row-more { display: grid; }
+.crew-row:is(:hover, :focus-within) .chat-row-time { display: none; }
+.crew-row-time { flex: none; min-width: 22px; text-align: right; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; opacity: .8; }
+.crew-tree { margin: 2px 0 6px 23px; padding-left: 8px; border-left: 1px solid var(--line); }
+.crew-tree .crew-tree-row { height: 28px; padding: 0 8px; font-size: 12.5px; }
+.crew-tree-row .crew-state-icon { margin-top: 0; }
 .crew-tree-row.is-queued, .crew-tree-row.is-stopped { opacity: .6; }
 
 /* Reports in the lead's chat */

@@ -133,6 +133,8 @@ export const chatExtras = {
   claudeArgs: (_chat: Chat): string[] => [],
   /** Folders Codex's sandbox may also write (Desk's request folder for `desk crew`). */
   writableRoots: async (_chat: Chat): Promise<string[]> => [],
+  /** Removes the crew led by this conversation, if any, when the conversation is deleted. */
+  leadDeleted: (_tool: Agent, _chatId: string | undefined, _sessionId: string | null): void => {},
 };
 
 export interface QueuedMessage { id: string; text: string; attachments: Attachment[] }
@@ -459,8 +461,7 @@ export function closeChat(id: string) {
   const chat = chats().chats[id];
   if (!chat) return;
   // A crew's chats keep working when their tab closes; the board and sidebar still show them.
-  // A lead nobody has written to yet is just a blank chat, and goes.
-  if (chat.crew && (chat.items.length || chat.saved)) {
+  if (chat.crew) {
     closeStripTab(`c:${id}`);
     if (chats().activeId === id) useChats.setState({ activeId: null });
     return;

@@ -161,7 +161,7 @@ function onKeyDown(e: KeyboardEvent) {
   else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && s.secondaryTabId) s.focusPane(e.key === "ArrowLeft" ? "primary" : "secondary");
   else if (e.key.toLowerCase() === "a" && e.shiftKey) jumpToWaiting();
   else if (e.key.toLowerCase() === "t" && e.shiftKey && project) s.setModal({ kind: "worktree", projectId: project.id });
-  else if (e.key.toLowerCase() === "d" && e.shiftKey && !e.altKey && project && !inEditor(e)) s.setModal({ kind: "crew", projectId: project.id });
+  else if (e.key.toLowerCase() === "d" && e.shiftKey && !e.altKey && !inEditor(e)) s.setModal({ kind: "crew" });
   else if (e.key === ",") s.setModal({ kind: "settings" });
   // In chat view the same keys start chats; ⌘J still opens a shell tab.
   else if (chat && project && !e.shiftKey && !e.altKey && (e.key === "n" || e.key === "t" || (e.key === "d" && !inEditor(e)) || e.key === "e")) newChat(project.id, e.key === "e" ? "codex" : e.key === "n" ? undefined : "claude");

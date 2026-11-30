@@ -18,6 +18,7 @@ import type { Agent, AgentSession, MenuItem, Project, TerminalTab } from "../typ
 import { EFFORT_LABEL } from "../modelChoices";
 import { isAcpAgent } from "../acp";
 import { CrewGreeting, CrewStrip, openChatTab } from "./CrewBoard";
+import { DotLoader } from "./DotLoader";
 import { ToolLogo } from "./ToolLogo";
 import { Radial, useRadial, type RadialItem } from "./Radial";
 import { deleteConversation, renameConversation } from "../sessionActions";
@@ -130,13 +131,14 @@ function ChatTabs() {
     if (key.startsWith("c:")) {
       const chat = chats[key.slice(2)];
       if (!chat) return [];
-      return [{ key, title: chat.items.length || chat.saved || chat.crew ? chat.title : "New chat", icon: chat.crew?.role === "lead" ? <Users size={12} className="crew-tab-icon" /> : <ToolGlyph tool={chat.tool} size={12} />, busy: chatBusy(chat) ?? (chat.unread ? "unread" : null), close: () => closeChat(chat.id), menu: (at: { x: number; y: number }) => chatMenu(chat, at) }];
+      return [{ key, crew: !!chat.crew, title: chat.items.length || chat.saved || chat.crew ? chat.title : "New chat", icon: chat.crew?.role === "lead" ? <Users size={12} className="crew-tab-icon" /> : <ToolGlyph tool={chat.tool} size={12} />, busy: chatBusy(chat) ?? (chat.unread ? "unread" : null), close: () => closeChat(chat.id), menu: (at: { x: number; y: number }) => chatMenu(chat, at) }];
     }
     const tab = tabs.find((t): t is TerminalTab => t.id === key.slice(2) && t.type === "terminal");
     if (!tab) return [];
     const connection = tab.sshId ? connections.find((c) => c.id === tab.sshId) : undefined;
     return [{
       key,
+      crew: false,
       title: tab.sshId ? connection?.name ?? "SSH" : cleanTitle(tab.title) || TOOL_LABEL[tab.tool],
       icon: tab.sshId ? <Server size={12} /> : <SquareTerminal size={12} />,
       busy: tab.busy && tab.status === "running" ? "running" : tab.attention ? "waiting" : null,
@@ -167,7 +169,7 @@ function ChatTabs() {
             onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); t.close(); } }}
             onContextMenu={(e) => { if (!t.menu) return; e.preventDefault(); t.menu({ x: e.clientX, y: e.clientY }); }}
           >
-            {t.busy ? <span className={"chat-dot is-" + t.busy} /> : t.icon}
+            {t.crew && t.busy === "running" ? <DotLoader /> : t.busy ? <span className={"chat-dot is-" + t.busy} /> : t.icon}
             <span className="chat-tab-title">{t.title}</span>
             <button className="chat-tab-close" aria-label={`Close ${t.title}`} onClick={(e) => { e.stopPropagation(); t.close(); }}><X size={11} /></button>
           </div>
@@ -228,7 +230,7 @@ function Conversation({ chat, project }: { chat: Chat; project: Project }) {
 function CrewBadge({ chat }: { chat: Chat }) {
   const lead = useChats((s) => (chat.crew?.role === "member" ? s.chats[chat.crew.leadId] : undefined));
   if (chat.crew?.role === "lead") return <span className="crew-badge" title="Plans and hands work to its crew; asks before changing anything itself"><Users size={11} />Lead · delegates</span>;
-  if (chat.crew?.role === "member") return <button className="crew-badge is-link" disabled={!lead} onClick={() => lead && openChatTab(lead.id)} title="Open its lead"><Users size={11} />Crew of {lead?.title ?? "a lead"}</button>;
+  if (chat.crew?.role === "member") return <button className="crew-badge is-link" disabled={!lead} onClick={() => lead && openChatTab(lead.id)} title={lead ? `Open its lead: ${lead.title}` : undefined}><Users size={11} /><span>Crew of {lead?.title ?? "a lead"}</span></button>;
   return null;
 }
 
@@ -274,7 +276,7 @@ function Working({ chat }: { chat: Chat }) {
   }, []);
   const waiting = chat.items.some((i) => i.kind === "approval" && i.state === "pending");
   const seconds = chat.startedAt ? Math.round((Date.now() - chat.startedAt) / 1000) : 0;
-  return <p className="chat-working"><LoaderCircle size={13} className={waiting ? "" : "is-spinning"} />{waiting ? "Waiting for your answer" : chat.status === "starting" ? "Starting…" : `Working${seconds > 1 ? ` · ${clock(seconds)}` : "…"}`}</p>;
+  return <p className="chat-working">{chat.crew && !waiting ? <DotLoader size={13} /> : <LoaderCircle size={13} className={waiting ? "" : "is-spinning"} />}{waiting ? "Waiting for your answer" : chat.status === "starting" ? "Starting…" : `Working${seconds > 1 ? ` · ${clock(seconds)}` : "…"}`}</p>;
 }
 
 /** Desk's message to a crew lead: a one-line summary that opens to the details. */

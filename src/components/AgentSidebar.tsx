@@ -3,7 +3,7 @@
 // A live row opens where it lives, switching the view if it has to; a past
 // conversation opens in the view you're in.
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Ellipsis, Users, ExternalLink, MessageSquarePlus, MessagesSquare, Pencil, Plus, Search, SquareTerminal, Trash2, X } from "lucide-react";
 import { TOOL_LABEL, projectTree, useDesk } from "../store";
 import { addProjectsFromDialog, closeTab, openTerminal, resumeSession } from "../actions";
@@ -13,8 +13,9 @@ import { chatBusy } from "../feedCore";
 import { ToolGlyph, shortTime, useExpanded } from "./Chat";
 import { ProjectRow, WorktreeRow, Connections, Accounts } from "./Sidebar";
 import { SidebarFooter } from "./SidebarFooter";
-import { StateIcon } from "./CrewBoard";
-import { peekMember, useCrewPeek, useCrews } from "../crew";
+import { CrewList } from "./CrewList";
+import { useCrews } from "../crew";
+import { isMain } from "../windows";
 import { openMenu } from "./Menu";
 import { ToolLogo } from "./ToolLogo";
 import { SandboxLogo } from "./SandboxLogo";
@@ -38,9 +39,11 @@ function useRows(project: Project, query: string): Row[] {
   const sessions = useChats((s) => s.sessions[project.path]);
   const chats = useChats((s) => s.chats);
   const tabs = useDesk((s) => s.tabs);
+  const crews = useCrews((s) => s.crews);
   return useMemo(() => {
     const out: Row[] = [];
-    const taken = new Set<string>();
+    // Crews have their own section, which only the main window (where they run) shows.
+    const taken = new Set<string>(isMain ? Object.values(crews).flatMap((c) => [c.fresh ? null : c.leadSession, ...c.members.map((m) => m.sessionId)]).filter((id): id is string => !!id) : []);
     for (const t of tabs) {
       if (t.type !== "terminal" || t.projectId !== project.id || t.tool === "shell" || t.sshId || t.status === "exited") continue;
       const id = t.sessionId ?? t.resume;
@@ -50,15 +53,14 @@ function useRows(project: Project, query: string): Row[] {
     }
     for (const c of Object.values(chats)) {
       if (c.projectId !== project.id || (!c.items.length && !c.crew)) continue;
-      // Crew members sit under their lead (CrewRows), not in their worktree's list.
-      if (c.crew?.role === "member") { if (c.sessionId) taken.add(c.sessionId); continue; }
+      if (c.crew && (isMain || c.crew.role === "member")) { if (c.sessionId) taken.add(c.sessionId); continue; }
       const past = sessions?.find((s) => s.tool === c.tool && s.id === c.sessionId);
       if (c.sessionId) taken.add(c.sessionId);
       out.push({ key: `c:${c.id}`, kind: "chat", title: c.title, tool: c.tool, updated: past?.updated ?? Date.now(), chat: c, session: past });
     }
     for (const s of sessions ?? []) if (!taken.has(s.id)) out.push({ key: `p:${s.tool}${s.id}`, kind: "past", title: s.title, tool: s.tool, updated: s.updated, session: s });
     return query ? out.filter((r) => `${r.title} ${r.kind === "past" ? r.session.prompt ?? "" : ""}`.toLowerCase().includes(query)) : out;
-  }, [sessions, chats, tabs, project.id, query]);
+  }, [sessions, chats, tabs, crews, project.id, query]);
 }
 
 function openRow(r: Row, project: Project) {
@@ -149,33 +151,12 @@ function ProjectAgents({ project, query }: { project: Project; query: string }) 
   const isActive = (r: Row) => (r.kind === "chat" ? chatMode && r.chat.id === activeChat : r.kind === "term" ? !chatMode && r.tab.id === activeTab : false);
   return (
     <div className="project-sessions agent-list">
-      {list.map((r) => <Fragment key={r.key}>
-        <AgentRow row={r} project={project} active={isActive(r)} />
-        {r.kind === "chat" && r.chat.crew?.role === "lead" && <CrewRows leadId={r.chat.id} />}
-      </Fragment>)}
+      {list.map((r) => <AgentRow key={r.key} row={r} project={project} active={isActive(r)} />)}
       {!query && hidden > 0 && <button className="chat-more" onClick={() => setAll(true)}>Show {hidden} more</button>}
       {!query && all && past.length > SHOWN && <button className="chat-more" onClick={() => setAll(false)}>Show less</button>}
       {!rows.length && !query && <p className="chat-none">No agents yet</p>}
     </div>
   );
-}
-
-/** A lead's crew, nested under its row: state, name, agent. A click peeks at the member. */
-function CrewRows({ leadId }: { leadId: string }) {
-  const members = useCrews((s) => s.crews[leadId]?.members);
-  const peeked = useCrewPeek((s) => s.chatId);
-  if (!members?.length) return null;
-  return <div className="crew-tree">
-    {members.map((m) => (
-      <div key={m.name} role="button" tabIndex={0} className={"chat-row agent-row crew-tree-row is-" + m.state + (peeked && peeked === m.chatId ? " is-active" : "")}
-        title={`${m.name} · ${TOOL_LABEL[m.tool]}\n${m.task.split("\n")[0]}`}
-        onClick={() => peekMember(leadId, m.name)} onKeyDown={(e) => e.key === "Enter" && peekMember(leadId, m.name)}>
-        <ToolGlyph tool={m.tool} />
-        <span className="chat-row-title">{m.name}</span>
-        {m.state === "waiting" ? <span className="chat-dot is-waiting" aria-label="Needs you" /> : <StateIcon state={m.state} size={11} />}
-      </div>
-    ))}
-  </div>;
 }
 
 /** Starts an agent in the view you're in: a chat, or a terminal tab. */
@@ -239,17 +220,14 @@ export function AgentSidebar() {
           <button className="chat-side-action" onClick={() => start()} title={chatMode ? "New chat in this project" : "New Claude Code tab in this project"}><MessageSquarePlus size={15} /><span>New agent</span><kbd>{chatMode ? "⌘N" : "⌘D"}</kbd></button>
           <button className="icon-btn agent-side-pick" aria-label="Choose an agent" title="Choose an agent" onClick={(e) => start(e.currentTarget)}><ChevronDown size={14} /></button>
         </div>
-        <button className="chat-side-action crew-side-action" title="A lead agent splits a goal across a crew of agents" onClick={() => {
-          const id = activeProjectId ?? tree[0]?.root.id;
-          if (!id) return void addProjectsFromDialog();
-          useDesk.getState().setModal({ kind: "crew", projectId: id });
-        }}><Users size={15} /><span>New crew</span><kbd>⇧⌘D</kbd></button>
+        <button className="chat-side-action crew-side-action" title="A lead agent splits a goal across a crew of agents" onClick={() => useDesk.getState().setModal({ kind: "crew" })}><Users size={15} /><span>New crew</span><kbd>⇧⌘D</kbd></button>
         <label className="chat-side-search">
           <Search size={14} />
           <input ref={searchRef} aria-label="Search projects and agents" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQuery("")} />
           {query && <button className="icon-btn" aria-label="Clear search" onClick={() => setQuery("")}><X size={12} /></button>}
         </label>
       </div>
+      {isMain && <CrewList query={q} />}
       <section className="side-section projects">
         <header className="side-header">
           <h2>Projects <span className="section-count">{tree.length}</span></h2>

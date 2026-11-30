@@ -11,13 +11,13 @@
 
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import { NEW_CREW, chatExtras, claudeHistory, codexHistory, enqueue, newBackgroundChat, newChat, send, sendNext, stop, useChats, type Chat } from "./chat";
+import { NEW_CREW, chatExtras, claudeHistory, closeChat, codexHistory, enqueue, newBackgroundChat, newChat, openSession, send, sendNext, stop, useChats, type Chat } from "./chat";
 import { AGENTS, TOOL_LABEL, limitKey, projectAccount, uid, useDesk } from "./store";
 import { rootProject, untrustedPath } from "./actions";
 import { isAcpAgent } from "./acp";
 import { ipc } from "./ipc";
 import {
-  MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, lastAnswer, leadInstructions, listText, memberChoice, memberMode, reportText, resolveSeat, settled, startable, stateOf,
+  MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, crewUpdated, lastAnswer, leadInstructions, listText, memberChoice, memberMode, reportText, resolveSeat, settled, startable, stateOf,
   type Crew, type CrewMember, type CrewPermission, type CrewRole, type MemberView,
 } from "./crewCore";
 import type { Account, Agent } from "./types";
@@ -88,7 +88,11 @@ function readSaved(): Record<string, Crew> {
       for (const m of crew.members) if (busy(m.state)) m.state = "interrupted";
       for (const m of crew.members) m.chatId = null;
     }
-    return Object.fromEntries(Object.values(saved).map((c) => [`saved:${c.leadTool}:${c.leadSession}`, { ...c, leadId: `saved:${c.leadTool}:${c.leadSession}` }]));
+    return Object.fromEntries(Object.values(saved).map((c) => {
+      // Older crews have no id of their own; their lead's session was always known.
+      const id = c.id ?? `${c.leadTool}:${c.leadSession}`;
+      return [`saved:${id}`, { ...c, id, leadId: `saved:${id}` }];
+    }));
   } catch {
     return {};
   }
@@ -135,6 +139,10 @@ chatExtras.writableRoots = async (chat: Chat) => {
   if (chat.crew?.role !== "lead") return [];
   const home = await deskCliHome();
   return home ? [`${home}/requests`] : [];
+};
+
+chatExtras.leadDeleted = (tool, chatId, sessionId) => {
+  for (const c of Object.values(crews())) if (c.leadTool === tool && (c.leadId === chatId || (sessionId && c.leadSession === sessionId))) endCrew(c.leadId);
 };
 
 // Accounts the crew may use
@@ -198,25 +206,15 @@ export function startCrew(setup: CrewSetup) {
   const root = rootProject(project);
   // Someone else's checkout stays read-only; a crew would get around that, so none there.
   if (root.untrusted || untrustedPath(root.path)) { desk().toast("Crews only run in projects you trust."); return null; }
-  const leadId = newChat(root.id, setup.lead.tool);
+  const { tool, ...seat } = setup.lead;
+  const leadId = newLead(root.id, tool, seat, NEW_CREW);
   if (!leadId) return null;
-  const account = desk().accounts.find((a) => a.id === setup.lead.accountId);
-  useChats.getState().patch(leadId, {
-    crew: { role: "lead" },
-    worktree: false,
-    title: NEW_CREW,
-    // The lead plans and delegates: it asks before editing anything itself, and only
-    // `desk crew` runs without asking. Codex needs a writable sandbox to reach Desk.
-    mode: setup.lead.tool === "claude" ? "default" : setup.lead.tool === "codex" ? "workspace-write" : "",
-    ...(account ? { accountId: account.id } : {}),
-    // Always set, even when empty: newChat filled these in from the project's own account,
-    // which may not be the lead's.
-    model: setup.lead.model,
-    effort: setup.lead.effort,
-  });
   const chat = chats()[leadId];
   const crew: Crew = {
+    id: uid(),
     leadId,
+    title: NEW_CREW,
+    lead: seat,
     token: newToken(),
     projectId: root.id,
     allowed: setup.allowed,
@@ -234,6 +232,86 @@ export function startCrew(setup: CrewSetup) {
   // The board sits beside the lead.
   desk().setLayout({ filesOpen: true, panel: "crew" });
   return leadId;
+}
+
+/** A lead's chat with nothing in it yet, on screen. */
+function newLead(projectId: string, tool: Agent, seat: Crew["lead"], title: string) {
+  const leadId = newChat(projectId, tool);
+  if (!leadId) return null;
+  useChats.getState().patch(leadId, {
+    crew: { role: "lead" },
+    worktree: false,
+    title,
+    // The lead plans and delegates: it asks before editing anything itself, and only
+    // `desk crew` runs without asking. Codex needs a writable sandbox to reach Desk.
+    mode: tool === "claude" ? "default" : tool === "codex" ? "workspace-write" : "",
+    // Set even when empty: newChat filled these in from the project's own account,
+    // which may not be the lead's.
+    ...(seat && desk().accounts.some((a) => a.id === seat.accountId) ? seat : {}),
+  });
+  return leadId;
+}
+
+/** Shows a crew's lead, opening its chat again if Desk restarted. Returns the lead's chat id. */
+export function openCrew(leadId: string): string | null {
+  const crew = crews()[leadId];
+  const project = desk().projects.find((p) => p.id === crew?.projectId);
+  if (!crew || !project) return null;
+  if (desk().preferences.uiMode !== "chat") desk().setPreferences({ uiMode: "chat" });
+  if (chats()[leadId]) {
+    useChats.getState().select(leadId);
+    desk().selectProject(chats()[leadId].projectId);
+    return leadId;
+  }
+  if (crew.fresh || !crew.leadSession) {
+    if (project.untrusted || untrustedPath(project.path)) { desk().toast("Crews only run in projects you trust."); return null; }
+    const chatId = newLead(project.id, crew.leadTool, crew.lead, crew.title ?? NEW_CREW);
+    if (chatId) adopt(crew, chatId);
+    return chatId;
+  }
+  const known = Object.values(useChats.getState().sessions).flat().find((s) => s.tool === crew.leadTool && s.id === crew.leadSession);
+  const account = desk().accounts.find((a) => a.id === crew.lead?.accountId);
+  if (!known && crew.lead && !account) { desk().toast("The lead's account is no longer in Desk."); return null; }
+  // Once its chat is added, bindReopened gives it the crew back (before any agent starts).
+  return openSession({
+    tool: crew.leadTool, id: crew.leadSession, prompt: null, cwd: project.path, updated: crewUpdated(crew),
+    dir: (account ?? projectAccount(desk().accounts, project, crew.leadTool)).dir,
+    ...known,
+    title: crew.title ?? known?.title ?? "Crew",
+  }, project);
+}
+
+/** Moves a crew to the chat its lead is in now, with a new token. */
+function adopt(crew: Crew, chatId: string) {
+  const old = crew.leadId;
+  useCrews.setState((s) => {
+    const rest = { ...s.crews };
+    delete rest[old];
+    return { crews: { ...rest, [chatId]: { ...crew, leadId: chatId, token: newToken() } } };
+  });
+  // Members may have been opened, and have finished, while the lead wasn't there.
+  for (const m of crew.members) if (m.chatId && chats()[m.chatId]) useChats.getState().patch(m.chatId, { crew: { role: "member", leadId: chatId, name: m.name } });
+  const news = pending.get(old);
+  clearTimeout(timers.get(old));
+  for (const map of [pending, firstPending, timers]) map.delete(old);
+  for (const name of news ?? []) note(chatId, name);
+}
+
+/** Names a crew, and its lead's conversation with it. */
+export function renameCrew(leadId: string, title: string) {
+  const crew = crews()[leadId];
+  if (!crew) return;
+  patchCrew(leadId, () => ({ title }));
+  if (chats()[leadId]) useChats.getState().patch(leadId, { title });
+  if (crew.fresh || !crew.leadSession) return;
+  desk().setPreferences({ sessionTitles: { ...desk().preferences.sessionTitles, [`${crew.leadTool}:${crew.leadSession}`]: title } });
+  window.dispatchEvent(new Event("desk-sessions-changed"));
+}
+
+/** A crew's name: its lead's chat title, open or not. */
+export function useCrewName(crew: Crew) {
+  return useChats((s) => s.chats[crew.leadId]?.title ?? crew.title
+    ?? Object.values(s.sessions).flat().find((x) => x.tool === crew.leadTool && x.id === crew.leadSession)?.title ?? "Crew");
 }
 
 // Requests from `desk crew`
@@ -443,6 +521,9 @@ async function flush(leadId: string) {
   sendNext(leadId);
 }
 
+/** Each lead's status last time, to see its turns start and end. */
+const leadStatus = new Map<string, string>();
+
 /** Follows every member's chat: state, branch and session, news for the lead, free slots. */
 function sync() {
   const all = chats();
@@ -467,16 +548,22 @@ function sync() {
     }
     if (freed) pump(crew.leadId);
     const lead = all[crew.leadId];
-    // Its tab was closed before anything was said.
-    if (!lead && crew.fresh) { endCrew(crew.leadId); continue; }
-    if (lead?.items.length && crew.fresh) patchCrew(crew.leadId, () => ({ fresh: undefined }));
+    if (!lead) continue;
+    const patch: Partial<Crew> = {};
+    if (lead.items.length && crew.fresh) patch.fresh = undefined;
+    if (lead.title !== crew.title) patch.title = lead.title;
+    if (lead.accountId !== crew.lead?.accountId || lead.model !== crew.lead.model || lead.effort !== crew.lead.effort) patch.lead = { accountId: lead.accountId, model: lead.model, effort: lead.effort };
     // The lead's session id arrives with its first turn (Codex, ACP).
-    if (lead && lead.sessionId && lead.sessionId !== crew.leadSession) patchCrew(crew.leadId, () => ({ leadSession: lead.sessionId }));
+    if (lead.sessionId && lead.sessionId !== crew.leadSession) patch.leadSession = lead.sessionId;
+    const before = leadStatus.get(lead.id);
+    leadStatus.set(lead.id, lead.status);
+    if (before && before !== lead.status) patch.updatedAt = Date.now();
+    if (Object.keys(patch).length) patchCrew(crew.leadId, () => patch);
   }
   bindReopened();
 }
 
-/** A lead reopened from History after a restart gets its crew back, with a new token. */
+/** A lead reopened after a restart (from Crews or History) gets its crew back. */
 function bindReopened() {
   const saved = Object.values(crews()).filter((c) => c.leadId.startsWith("saved:"));
   if (!saved.length) return;
@@ -484,12 +571,9 @@ function bindReopened() {
     if (chat.crew || !chat.sessionId) continue;
     const crew = saved.find((c) => c.leadTool === chat.tool && c.leadSession === chat.sessionId);
     if (!crew) continue;
-    useChats.getState().patch(chat.id, { crew: { role: "lead" } });
-    useCrews.setState((s) => {
-      const rest = { ...s.crews };
-      delete rest[crew.leadId];
-      return { crews: { ...rest, [chat.id]: { ...crew, leadId: chat.id, token: newToken() } } };
-    });
+    // Its own model and effort, not the account's defaults. Permissions start over, as in any chat.
+    useChats.getState().patch(chat.id, { crew: { role: "lead" }, ...(crew.lead ? { model: crew.lead.model, effort: crew.lead.effort } : {}) });
+    adopt(crew, chat.id);
     const interrupted = crew.members.filter((m) => m.state === "interrupted").map((m) => m.name);
     if (interrupted.length) enqueue(chat.id, `<crew-report>\nDesk restarted. Interrupted: ${interrupted.join(", ")}. desk crew send <name> -- "continue" resumes one.\n</crew-report>`);
   }
@@ -503,8 +587,9 @@ export function crewFor(chatId: string | null | undefined): Crew | undefined {
   return crews()[chatId];
 }
 
-/** Forgets a crew (the board's close button). Its chats stay open. */
+/** Removes a crew. Its chats become ordinary ones; a lead nobody wrote to just closes. */
 export function endCrew(leadId: string) {
+  const unused = crews()[leadId]?.fresh;
   for (const m of crews()[leadId]?.members ?? []) if (m.chatId && chats()[m.chatId]?.status !== "idle") stop(m.chatId);
   // Their chats become ordinary chats again (listed, closable).
   for (const id of [leadId, ...(crews()[leadId]?.members ?? []).map((m) => m.chatId)]) if (id && chats()[id]) useChats.getState().patch(id, { crew: undefined });
@@ -513,7 +598,9 @@ export function endCrew(leadId: string) {
     delete rest[leadId];
     return { crews: rest };
   });
-  pending.delete(leadId);
+  for (const map of [pending, firstPending, leadStatus]) map.delete(leadId);
+  clearTimeout(timers.get(leadId));
+  if (unused) closeChat(leadId);
 }
 
 /** Main window only: keeps crews in step with their chats and saved. */
@@ -521,8 +608,7 @@ export function watchCrews() {
   const off = useChats.subscribe(sync);
   let last = "";
   const save = () => {
-    const list = Object.values(crews()).filter((c) => c.leadSession && !c.fresh);
-    const text = JSON.stringify(Object.fromEntries(list.map((c) => [c.leadId, { ...c, token: "" }])));
+    const text = JSON.stringify(Object.fromEntries(Object.values(crews()).map((c) => [c.id ?? c.leadId, { ...c, token: "" }])));
     if (text === last) return;
     last = text;
     try { localStorage.setItem(STORE_KEY, text); } catch { /* Only a convenience. */ }

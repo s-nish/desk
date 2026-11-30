@@ -128,4 +128,21 @@ if (failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);
 }
+check("the sidebar line says what matters most", () => {
+  const crew = (members, more = {}) => ({ members, status: "", createdAt: 5, ...more });
+  const on = (...states) => states.map((state, i) => member({ name: `m${i + 1}`, state, updatedAt: 10 + i }));
+  assert.equal(core.crewLine(crew([], { fresh: true }), false), "Not started yet");
+  assert.equal(core.crewLine(crew([]), true), "Lead is thinking");
+  assert.equal(core.crewLine(crew(on("running")), true), "m1 is working");
+  assert.equal(core.crewLine(crew(on("running", "starting")), false), "m1 and m2 are working");
+  assert.equal(core.crewLine(crew(on("running", "running", "running")), false), "3 crew are working");
+  assert.equal(core.crewLine(crew(on("running", "waiting")), false), "m2 needs you");
+  assert.equal(core.crewLine(crew(on("interrupted", "done"), { status: "Building" }), false), "m1 was interrupted");
+  assert.equal(core.crewLine(crew(on("done"), { status: "Search is ready to review" }), false), "Search is ready to review");
+  assert.equal(core.crewLine(crew(on("done", "done")), false), "All done");
+  assert.equal(core.crewLine(crew([]), false), "Ready");
+  assert.equal(core.crewUpdated(crew(on("done", "done"))), 11);
+  assert.equal(core.crewUpdated(crew([], { updatedAt: 40 })), 40);
+});
+
 console.log("crew: all checks passed");

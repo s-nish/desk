@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUp, Check, CircleAlert, CircleCheck, CircleDashed, CircleX, Compass, ExternalLink, GitBranch, GitMerge, LoaderCircle, Square, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, Check, CircleAlert, CircleCheck, CircleDashed, CircleX, Compass, ExternalLink, GitBranch, GitMerge, Square, Users, X } from "lucide-react";
 import { TOOL_LABEL, useDesk } from "../store";
 import { mergeWorktree, rootProject } from "../actions";
 import { ipc } from "../ipc";
 import { answer, enqueue, send, stop, useChats, type Chat } from "../chat";
-import { endCrew, peek, peekMember, resumeMember, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { endCrew, openCrew, peek, peekMember, resumeMember, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { DotLoader } from "./DotLoader";
 import { ToolLogo } from "./ToolLogo";
 import { Item } from "./Chat";
 import type { Project } from "../types";
@@ -34,9 +35,14 @@ export function openChatTab(chatId: string | null) {
   if (chat) desk.selectProject(chat.projectId);
 }
 
+export function confirmRemoveCrew(crew: Crew, name: string) {
+  useDesk.getState().setModal({ kind: "confirm", title: `Remove “${name}”?`, body: "Running crew members are stopped. Saved conversations, branches and worktrees stay.", confirm: "Remove crew", danger: true, onConfirm: () => endCrew(crew.leadId) });
+}
+
 export function StateIcon({ state, size = 13 }: { state: State; size?: number }) {
-  const Icon = state === "waiting" ? CircleAlert : state === "done" ? CircleCheck : state === "failed" ? CircleX : state === "queued" ? CircleDashed : state === "stopped" || state === "interrupted" ? Square : LoaderCircle;
-  return <Icon size={size} className={"crew-state-icon is-" + state + (state === "running" || state === "starting" ? " is-spinning" : "")} />;
+  if (state === "running" || state === "starting") return <span className="crew-state-icon is-running"><DotLoader size={size} /></span>;
+  const Icon = state === "waiting" ? CircleAlert : state === "done" ? CircleCheck : state === "failed" ? CircleX : state === "queued" ? CircleDashed : Square;
+  return <Icon size={size} className={"crew-state-icon is-" + state} />;
 }
 
 /** What a member is doing right now, in a few words. */
@@ -102,17 +108,18 @@ export function CrewBoard({ project }: { project: Project }) {
 
 function CrewCard({ crew, active }: { crew: Crew; active: boolean }) {
   const lead = useChats((s) => s.chats[crew.leadId]);
+  const name = useCrewName(crew);
   const leadBusy = lead && lead.status !== "idle";
   const done = crew.members.filter((m) => m.state === "done").length;
   const needs = crew.members.filter((m) => m.state === "waiting").length;
   const total = crew.members.filter((m) => m.state !== "stopped").length;
   return <section className={"crew-card" + (active ? " is-active" : "")}>
     <header className="crew-card-head">
-      <button className="crew-lead" onClick={() => openChatTab(lead ? crew.leadId : null)} disabled={!lead} title="Open the lead's chat">
+      <button className="crew-lead" onClick={() => openCrew(crew.leadId)} title="Open the lead's chat">
         <ToolLogo tool={crew.leadTool} size={14} />
-        <span><strong>{lead?.title ?? "Reopen the lead from History"}</strong><small>{leadBusy ? <><LoaderCircle size={10} className="is-spinning" />Lead is thinking</> : crew.fresh ? "Waiting for your first message" : crew.status || (crew.members.length ? "Lead waits for the crew" : "Ready")}</small></span>
+        <span><strong>{name}</strong><small>{leadBusy ? <><DotLoader size={10} />Lead is thinking</> : crew.fresh ? "Waiting for your first message" : crew.status || (crew.members.length ? "Lead waits for the crew" : "Ready")}</small></span>
       </button>
-      <button className="icon-btn" aria-label="Forget this crew" title="Forget this crew" onClick={() => useDesk.getState().setModal({ kind: "confirm", title: "Forget this crew?", body: "Running crew members are stopped. Their chats, branches and worktrees stay.", confirm: "Forget crew", danger: true, onConfirm: () => endCrew(crew.leadId) })}><X size={13} /></button>
+      <button className="icon-btn" aria-label="Remove this crew" title="Remove this crew" onClick={() => confirmRemoveCrew(crew, name)}><X size={13} /></button>
     </header>
     {total > 0 && <div className="crew-progress" title={`${done} of ${total} done`}>
       <span className="crew-progress-bar"><i style={{ width: `${(done / total) * 100}%` }} /></span>
@@ -197,7 +204,7 @@ function Peek({ chat }: { chat: Chat }) {
     <div className="crew-peek-scroll" ref={scroller}>
       <div className="chat-thread is-peek">
         {chat.items.map((item) => (item.kind === "approval" && item.state === "allowed") ? null : <Item key={item.id} item={item} chat={chat} />)}
-        {busy && <p className="chat-working"><LoaderCircle size={13} className="is-spinning" />{member ? activity(chat, member) : "Working…"}</p>}
+        {busy && <p className="chat-working"><DotLoader />{member ? activity(chat, member) : "Working…"}</p>}
       </div>
     </div>
     <form className="crew-peek-say" onSubmit={(e) => { e.preventDefault(); say(); }}>
