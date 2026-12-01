@@ -18,6 +18,9 @@ import type { Agent, AgentSession, MenuItem, Project, TerminalTab } from "../typ
 import { EFFORT_LABEL } from "../modelChoices";
 import { isAcpAgent } from "../acp";
 import { CrewGreeting, CrewStrip, openChatTab } from "./CrewBoard";
+import { useCrews } from "../crew";
+import { petFor } from "../crewPets";
+import { PetIcon } from "./CrewPet";
 import { DotLoader } from "./DotLoader";
 import { ToolLogo } from "./ToolLogo";
 import { Radial, useRadial, type RadialItem } from "./Radial";
@@ -131,7 +134,7 @@ function ChatTabs() {
     if (key.startsWith("c:")) {
       const chat = chats[key.slice(2)];
       if (!chat) return [];
-      return [{ key, crew: !!chat.crew, title: chat.items.length || chat.saved || chat.crew ? chat.title : "New chat", icon: chat.crew?.role === "lead" ? <Users size={12} className="crew-tab-icon" /> : <ToolGlyph tool={chat.tool} size={12} />, busy: chatBusy(chat) ?? (chat.unread ? "unread" : null), close: () => closeChat(chat.id), menu: (at: { x: number; y: number }) => chatMenu(chat, at) }];
+      return [{ key, crew: !!chat.crew, title: chat.items.length || chat.saved || chat.crew ? chat.title : "New chat", icon: chat.crew?.role === "lead" ? <LeadTabIcon leadId={chat.id} /> : <ToolGlyph tool={chat.tool} size={12} />, busy: chatBusy(chat) ?? (chat.unread ? "unread" : null), close: () => closeChat(chat.id), menu: (at: { x: number; y: number }) => chatMenu(chat, at) }];
     }
     const tab = tabs.find((t): t is TerminalTab => t.id === key.slice(2) && t.type === "terminal");
     if (!tab) return [];
@@ -224,6 +227,12 @@ function Conversation({ chat, project }: { chat: Chat; project: Project }) {
       <Composer chat={chat} />
     </div>
   );
+}
+
+/** A crew's character, on its lead's tab. */
+function LeadTabIcon({ leadId }: { leadId: string }) {
+  const crew = useCrews((s) => s.crews[leadId]);
+  return crew ? <PetIcon pet={petFor(crew.icon, crew.id ?? leadId)} /> : <Users size={12} className="crew-tab-icon" />;
 }
 
 /** "Lead" on a crew lead, "Crew of …" on a member (which opens its lead). */

@@ -4,7 +4,9 @@ import { TOOL_LABEL, useDesk } from "../store";
 import { mergeWorktree, rootProject } from "../actions";
 import { ipc } from "../ipc";
 import { answer, enqueue, send, stop, useChats, type Chat } from "../chat";
-import { endCrew, openCrew, peek, peekMember, resumeMember, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { endCrew, openCrew, peek, peekMember, resumeMember, useCrewActivity, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { petFor } from "../crewPets";
+import { PetTile } from "./CrewPet";
 import { DotLoader } from "./DotLoader";
 import { ToolLogo } from "./ToolLogo";
 import { Item } from "./Chat";
@@ -218,11 +220,12 @@ function Peek({ chat }: { chat: Chat }) {
 
 /** Desk's hello, above the conversation. It isn't a message, so it costs nothing to show. */
 export function CrewGreeting({ leadId, project }: { leadId: string; project: Project }) {
-  const roles = useCrews((s) => s.crews[leadId]?.roles);
-  const { coder, reviewer } = roles ?? {};
+  const crew = useCrews((s) => s.crews[leadId]);
+  const { busy } = useCrewActivity(crew);
+  const { coder, reviewer } = crew?.roles ?? {};
   const team = [coder && `${TOOL_LABEL[coder.tool]} writes the changes`, reviewer && `${TOOL_LABEL[reviewer.tool]} reviews them`].filter(Boolean).join(" and ");
   return <div className="crew-hello">
-    <span className="crew-tile"><Compass size={14} /></span>
+    {crew ? <PetTile pet={petFor(crew.icon, crew.id ?? leadId)} busy={busy} tool={crew.leadTool} /> : <span className="crew-tile"><Compass size={14} /></span>}
     <div>
       <p><strong>Hi! I'm your crew lead for {project.name}.</strong></p>
       <p>Tell me what you'd like to build, fix or look into, or just ask a question. I'll plan the work, share it out to the crew and report back here.{team ? ` ${team}.` : ""}</p>

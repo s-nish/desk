@@ -13,6 +13,29 @@ const check = (name, fn) => { try { fn(); } catch (e) { failures.push(`${name}: 
 const label = (t) => ({ claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI" })[t] ?? t;
 const member = (over) => ({ name: "a", chatId: "c", tool: "claude", accountId: "x", model: "", effort: "", readonly: false, task: "do it", state: "running", branch: null, sessionId: null, cwd: null, projectId: null, startedAt: 0, updatedAt: 0, ...over });
 
+const petSource = ts.transpileModule(readFileSync(`${root}src/crewPets.ts`, "utf8"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const pets = await import(`data:text/javascript;base64,${Buffer.from(petSource).toString("base64")}`);
+
+check("every character is a full grid with a color for each letter", () => {
+  assert.equal(new Set(pets.PETS.map((p) => p.id)).size, pets.PETS.length);
+  for (const p of pets.PETS) {
+    const rows = p.art.trim().split(/\s+/);
+    assert.ok(rows.length === 16 && rows.every((r) => r.length === 8), p.id);
+    const { body, eyes } = pets.petLayers(p);
+    assert.ok(eyes.length, `${p.id} has eyes`);
+    for (const part of [...body, ...eyes]) assert.match(part.color ?? "", /^#[0-9a-f]{6}$/, p.id);
+  }
+});
+
+check("crews keep their character, and new ones get one nobody has", () => {
+  assert.equal(pets.petFor("fox", "x").id, "fox");
+  assert.equal(pets.petFor(undefined, "crew-1").id, pets.petFor("gone", "crew-1").id);
+  const ids = pets.PETS.map((p) => p.id);
+  assert.equal(pets.freshPet(ids.filter((id) => id !== "frog")), "frog");
+  assert.ok(ids.includes(pets.freshPet(ids, () => 0.999)));
+  for (const r of [0, 0.5, 0.999]) assert.notEqual(pets.otherPet("cat", () => r), "cat");
+});
+
 check("names are cleaned to file-safe slugs", () => {
   assert.equal(core.cleanName("  Fix Form! "), "fix-form");
   assert.equal(core.cleanName("../../etc"), "etc");

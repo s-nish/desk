@@ -20,6 +20,7 @@ import {
   MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, crewUpdated, lastAnswer, leadInstructions, listText, memberChoice, memberMode, reportText, resolveSeat, settled, startable, stateOf,
   type Crew, type CrewMember, type CrewPermission, type CrewRole, type MemberView,
 } from "./crewCore";
+import { freshPet, isPet, petFor } from "./crewPets";
 import type { Account, Agent } from "./types";
 
 export type { Crew, CrewMember, CrewPermission, CrewRole, CrewSeat } from "./crewCore";
@@ -114,7 +115,7 @@ function readSaved(): Record<string, Crew> {
     return Object.fromEntries(Object.values(saved).map((c) => {
       // Older crews have no id of their own; their lead's session was always known.
       const id = c.id ?? `${c.leadTool}:${c.leadSession}`;
-      return [`saved:${id}`, { ...c, id, leadId: `saved:${id}` }];
+      return [`saved:${id}`, { ...c, id, icon: petFor(c.icon, id).id, leadId: `saved:${id}` }];
     }));
   } catch {
     return {};
@@ -219,7 +220,12 @@ export interface CrewSetup {
   maxParallel: number;
   permission: CrewPermission;
   roles: Crew["roles"];
+  /** A Pet id; picked for you if there's none. */
+  icon?: string;
 }
+
+/** A character for a new crew, unlike the other crews' where possible. */
+export const newCrewIcon = () => freshPet(Object.values(crews()).map((c) => c.icon));
 
 /** Opens the lead's chat (on screen). Desk greets the user there (CrewGreeting); the lead
  *  itself starts with their first message. */
@@ -237,6 +243,7 @@ export function startCrew(setup: CrewSetup) {
     id: uid(),
     leadId,
     title: NEW_CREW,
+    icon: isPet(setup.icon) ? setup.icon : newCrewIcon(),
     lead: seat,
     token: newToken(),
     projectId: root.id,
@@ -330,6 +337,20 @@ export function renameCrew(leadId: string, title: string) {
   if (crew.fresh || !crew.leadSession) return;
   desk().setPreferences({ sessionTitles: { ...desk().preferences.sessionTitles, [`${crew.leadTool}:${crew.leadSession}`]: title } });
   window.dispatchEvent(new Event("desk-sessions-changed"));
+}
+
+export function setCrewIcon(leadId: string, icon: string) {
+  if (isPet(icon)) patchCrew(leadId, () => ({ icon }));
+}
+
+/** What a crew is doing. It isn't busy while it waits for the user. */
+export function useCrewActivity(crew: Crew | undefined) {
+  const thinking = useChats((s) => { const c = crew && s.chats[crew.leadId]; return !!c && c.status !== "idle"; });
+  const asking = useChats((s) => !!(crew && s.chats[crew.leadId]?.items.some((i) => i.kind === "approval" && i.state === "pending")));
+  const members = crew?.members ?? [];
+  const needsYou = asking || members.some((m) => m.state === "waiting");
+  const busy = !needsYou && (thinking || members.some((m) => m.state === "starting" || m.state === "running"));
+  return { thinking, asking, needsYou, busy };
 }
 
 /** A crew's name: its lead's chat title, open or not. */

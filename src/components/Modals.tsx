@@ -7,6 +7,7 @@ import { errorText, ipc } from "../ipc";
 import { Review } from "./Review";
 import { WorktreeDialog } from "./Worktrees";
 import { CrewSetup } from "./CrewSetup";
+import { CrewIconDialog } from "./CrewPet";
 import { CreatePrDialog } from "./GitHub";
 import { SettingsPage } from "./Settings";
 import type { AccountKind } from "../types";
@@ -22,6 +23,8 @@ export function ModalLayer() {
       return <WorktreeDialog projectId={modal.projectId} />;
     case "crew":
       return <CrewSetup projectId={modal.projectId} />;
+    case "crewIcon":
+      return <CrewIconDialog leadId={modal.leadId} />;
     case "createPr":
       return <CreatePrDialog root={modal.root} branch={modal.branch} base={modal.base} />;
     case "settings":

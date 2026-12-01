@@ -54,6 +54,8 @@ export interface Crew {
   leadId: string;
   /** The lead's chat title, kept for when that chat isn't open. */
   title?: string;
+  /** Its character (a Pet id). Saved crews without one get it when they're read. */
+  icon?: string;
   /** What the lead runs on (its tool is leadTool), to open it the same way again. */
   lead?: { accountId: string; model: string; effort: string };
   /** When the lead last started or finished a turn. */

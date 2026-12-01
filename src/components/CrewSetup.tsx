@@ -4,10 +4,12 @@ import { AGENTS, TOOL_LABEL, limitKey, projectTree, useDesk } from "../store";
 import { addProjectFromDialog, rootProject, untrustedPath } from "../actions";
 import { ipc } from "../ipc";
 import { probeAcpOptions } from "../chat";
-import { startCrew, type CrewPermission, type CrewRole, type CrewSeat } from "../crew";
+import { newCrewIcon, startCrew, type CrewPermission, type CrewRole, type CrewSeat } from "../crew";
+import { petFor } from "../crewPets";
 import { MAX_PARALLEL } from "../crewCore";
 import { isAcpAgent } from "../acp";
 import { EFFORT_LABEL, choicesFor, useModelCatalogs } from "../modelChoices";
+import { PetPicker, PetTile, ShuffleButton } from "./CrewPet";
 import { Shell } from "./Modals";
 import { ToolLogo } from "./ToolLogo";
 import { openMenu } from "./Menu";
@@ -50,6 +52,7 @@ function useGitReady(path: string | undefined) {
  *  Without a project, it's the user's to choose. */
 export function CrewSetup({ projectId }: { projectId?: string }) {
   const [chosen, setChosen] = useState(projectId);
+  const [icon, setIcon] = useState(newCrewIcon);
   const projects = useDesk((s) => s.projects);
   const project = projects.find((p) => p.id === chosen);
   const found = project && rootProject(project);
@@ -101,7 +104,7 @@ export function CrewSetup({ projectId }: { projectId?: string }) {
     if (!ready || !lead || (git === "checking" && permission !== "readonly")) return;
     const desk = useDesk.getState();
     if (desk.preferences.uiMode !== "chat") desk.setPreferences({ uiMode: "chat" });
-    startCrew({ projectId: root.id, lead, roles, allowed: usable.map((a) => a.id), maxParallel: parallel, permission });
+    startCrew({ projectId: root.id, lead, roles, allowed: usable.map((a) => a.id), maxParallel: parallel, permission, icon });
     desk.setModal(null);
   };
 
@@ -123,6 +126,12 @@ export function CrewSetup({ projectId }: { projectId?: string }) {
                 </button>
                 {root && <small className="crew-path">{root.path}</small>}
               </span>
+            </div>
+            <div className="crew-seat is-icon">
+              <PetTile pet={petFor(icon, "")} />
+              <span className="crew-setting-text"><strong>Icon</strong><small>{petFor(icon, "").name}</small></span>
+              <ShuffleButton value={icon} onPick={setIcon} />
+              <PetPicker value={icon} onPick={setIcon} />
             </div>
           </div>
 

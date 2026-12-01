@@ -1,15 +1,16 @@
 // The sidebar's Crews: every crew you've created, in any project, open or not.
 
 import { useEffect, useState } from "react";
-import { ChevronDown, Ellipsis, ExternalLink, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Ellipsis, ExternalLink, Pencil, Plus, Smile, Trash2 } from "lucide-react";
 import { TOOL_LABEL, useDesk } from "../store";
 import { useChats } from "../chat";
-import { openCrew, peekMember, renameCrew, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { openCrew, peekMember, renameCrew, useCrewActivity, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { petFor } from "../crewPets";
 import { crewLine, crewUpdated, settled } from "../crewCore";
 import { ToolGlyph, shortTime } from "./Chat";
 import { StateIcon, confirmRemoveCrew, openChatTab } from "./CrewBoard";
 import { DotLoader } from "./DotLoader";
-import { ToolLogo } from "./ToolLogo";
+import { PetTile } from "./CrewPet";
 import { openMenu } from "./Menu";
 import type { Project } from "../types";
 
@@ -39,9 +40,8 @@ export function CrewList({ query }: { query: string }) {
 
 function CrewEntry({ crew, project, query }: { crew: Crew; project: Project; query: string }) {
   const name = useCrewName(crew);
-  const thinking = useChats((s) => { const c = s.chats[crew.leadId]; return !!c && c.status !== "idle"; });
+  const { thinking, asking, needsYou, busy } = useCrewActivity(crew);
   const unread = useChats((s) => !!s.chats[crew.leadId]?.unread);
-  const asking = useChats((s) => !!s.chats[crew.leadId]?.items.some((i) => i.kind === "approval" && i.state === "pending"));
   const onScreen = useChats((s) => (s.termId ? null : s.activeId));
   const chatMode = useDesk((s) => s.preferences.uiMode === "chat");
   const peeked = useCrewPeek((s) => s.chatId);
@@ -54,9 +54,7 @@ function CrewEntry({ crew, project, query }: { crew: Crew; project: Project; que
   const open = choice ?? (working || active || memberShown);
   if (query && !`${name} ${project.name} ${crew.members.map((m) => m.name).join(" ")}`.toLowerCase().includes(query)) return null;
 
-  const needsYou = asking || crew.members.some((m) => m.state === "waiting");
   const line = asking ? "Lead needs you" : crewLine(crew, thinking);
-  const busy = !needsYou && (thinking || crew.members.some((m) => m.state === "starting" || m.state === "running"));
   const menu = () => [
     { label: "Open", icon: <ExternalLink size={14} />, onSelect: () => void openCrew(crew.leadId) },
     { separator: true as const },
@@ -73,6 +71,7 @@ function CrewEntry({ crew, project, query }: { crew: Crew; project: Project; que
         },
       }),
     },
+    { label: "Change icon…", icon: <Smile size={14} />, onSelect: () => useDesk.getState().setModal({ kind: "crewIcon", leadId: crew.leadId }) },
     { label: "Remove…", icon: <Trash2 size={14} />, danger: true, onSelect: () => confirmRemoveCrew(crew, name) },
   ];
 
@@ -87,7 +86,7 @@ function CrewEntry({ crew, project, query }: { crew: Crew; project: Project; que
         onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) openCrew(crew.leadId); }}
         onContextMenu={(e) => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, menu()); }}
       >
-        <span className="crew-avatar" role="img" aria-label={TOOL_LABEL[crew.leadTool]}><ToolLogo tool={crew.leadTool} size={16} /></span>
+        <PetTile pet={petFor(crew.icon, crew.id ?? crew.leadId)} busy={busy} tool={crew.leadTool} />
         <span className="crew-row-main">
           <span className="crew-row-top">
             <strong>{name}</strong>
@@ -95,7 +94,7 @@ function CrewEntry({ crew, project, query }: { crew: Crew; project: Project; que
               <button className={"crew-fold" + (open ? " is-open" : "")} aria-expanded={open} aria-label={`Crew of ${name}`} onClick={(e) => { e.stopPropagation(); setChoice(!open); }}><ChevronDown size={12} /></button>
             )}
             <span className="chat-row-time">{shortTime(crewUpdated(crew))}</span>
-            <button className="icon-btn row-more" aria-label={`Actions for ${name}`} title="Open, rename, remove" onClick={(e) => { e.stopPropagation(); openMenu(e.currentTarget, menu()); }}><Ellipsis size={14} /></button>
+            <button className="icon-btn row-more" aria-label={`Actions for ${name}`} title="Open, rename, change icon, remove" onClick={(e) => { e.stopPropagation(); openMenu(e.currentTarget, menu()); }}><Ellipsis size={14} /></button>
           </span>
           <span className="crew-row-sub">
             <span><b>{line}</b> · {project.name}</span>
