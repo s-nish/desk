@@ -3055,9 +3055,11 @@ body.is-resizing-rows, body.is-resizing-rows * { cursor: row-resize !important; 
 .crew-board { display: flex; flex-direction: column; gap: 10px; padding: 10px; overflow-y: auto; min-height: 0; flex: 1; }
 .crew-board.is-empty { align-items: center; justify-content: center; text-align: center; color: var(--muted); gap: 8px; }
 .crew-board.is-empty p { margin: 0; font-size: 12px; }
-.crew-card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg-raised); overflow: hidden; display: flex; flex-direction: column; }
+.crew-card { flex: none; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-raised); overflow: hidden; display: flex; flex-direction: column; }
 .crew-card.is-active { border-color: var(--line-strong); }
 .crew-card-head { display: flex; align-items: flex-start; gap: 2px; padding: 6px; }
+.crew-permission { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 6px; border-radius: 6px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+button.crew-permission:hover { background: var(--bg-hover); color: var(--text); }
 .crew-lead { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: flex-start; text-align: left; background: none; border: 0; color: var(--text); padding: 6px; border-radius: 8px; }
 .crew-lead:hover:not(:disabled) { background: var(--bg-hover); }
 .crew-lead > svg { margin-top: 2px; flex: none; }
@@ -3145,7 +3147,9 @@ body.is-resizing-rows, body.is-resizing-rows * { cursor: row-resize !important; 
 .crew-state-icon.is-running { display: inline-flex; color: var(--crew-live); }
 
 /* Sidebar: every crew, its lead on top and its members under it */
-.side-section.crews { flex: 0 1 auto; max-height: 45%; }
+.side-section.crews { flex: 0 1 auto; max-height: 45%; min-height: 96px; }
+/* Many crews scroll rather than squeeze out the projects. */
+.side-section.crews + .side-section.projects { min-height: 110px; }
 .side-section.crews .side-scroll { flex: 0 1 auto; padding-bottom: 6px; }
 .crew-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; cursor: default; transition: background-color var(--dur-fast) var(--ease-out); }
 .crew-row:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }

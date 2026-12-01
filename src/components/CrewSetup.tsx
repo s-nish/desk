@@ -16,7 +16,7 @@ import { openMenu } from "./Menu";
 import type { Account, Agent, Project } from "../types";
 
 const PERMISSIONS: { id: CrewPermission; label: string; hint: string }[] = [
-  { id: "full", label: "Full access", hint: "Claude Code and Codex can run any command on this Mac without asking; other agents keep their own rules. Nothing merges without you." },
+  { id: "full", label: "Full access", hint: "The lead and crew can run any command on this Mac without asking (Claude Code and Codex; other agents keep their own rules). They're told not to merge or push." },
   { id: "ask", label: "Ask", hint: "Claude Code asks before edits and commands; approve from the board, the notch or your phone. Codex can't ask, so it stays inside its sandbox." },
   { id: "auto", label: "Auto-edit", hint: "Claude Code edits without asking, but asks before other commands. Codex stays inside its sandbox." },
   { id: "readonly", label: "Read-only", hint: "Crew read and report. Claude Code and Codex only." },

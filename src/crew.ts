@@ -11,13 +11,13 @@
 
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import { NEW_CREW, chatExtras, claudeHistory, closeChat, codexHistory, enqueue, newBackgroundChat, newChat, openSession, send, sendNext, stop, useChats, type Chat } from "./chat";
+import { setMode, NEW_CREW, chatExtras, claudeHistory, closeChat, codexHistory, enqueue, newBackgroundChat, newChat, openSession, send, sendNext, stop, useChats, type Chat } from "./chat";
 import { AGENTS, TOOL_LABEL, limitKey, projectAccount, uid, useDesk } from "./store";
 import { rootProject, untrustedPath } from "./actions";
 import { isAcpAgent } from "./acp";
 import { ipc } from "./ipc";
 import {
-  MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, crewUpdated, lastAnswer, leadInstructions, listText, memberChoice, memberMode, reportText, resolveSeat, settled, startable, stateOf,
+  MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, crewUpdated, lastAnswer, leadInstructions, listText, memberChoice, leadMode, memberMode, permissionFromLead, reportText, resolveSeat, settled, startable, stateOf,
   type Crew, type CrewMember, type CrewPermission, type CrewRole, type MemberView,
 } from "./crewCore";
 import { freshPet, isPet, petFor } from "./crewPets";
@@ -236,7 +236,7 @@ export function startCrew(setup: CrewSetup) {
   // Someone else's checkout stays read-only; a crew would get around that, so none there.
   if (root.untrusted || untrustedPath(root.path)) { desk().toast(UNTRUSTED); return null; }
   const { tool, ...seat } = setup.lead;
-  const leadId = newLead(root.id, tool, seat, NEW_CREW);
+  const leadId = newLead(root.id, tool, seat, NEW_CREW, setup.permission);
   if (!leadId) return null;
   const chat = chats()[leadId];
   const crew: Crew = {
@@ -265,16 +265,14 @@ export function startCrew(setup: CrewSetup) {
 }
 
 /** A lead's chat with nothing in it yet, on screen. */
-function newLead(projectId: string, tool: Agent, seat: Crew["lead"], title: string) {
+function newLead(projectId: string, tool: Agent, seat: Crew["lead"], title: string, permission: CrewPermission) {
   const leadId = newChat(projectId, tool);
   if (!leadId) return null;
   useChats.getState().patch(leadId, {
     crew: { role: "lead" },
     worktree: false,
     title,
-    // The lead plans and delegates: it asks before editing anything itself, and only
-    // `desk crew` runs without asking. Codex needs a writable sandbox to reach Desk.
-    mode: tool === "claude" ? "default" : tool === "codex" ? "workspace-write" : "",
+    mode: leadMode(tool, permission),
     // Set even when empty: newChat filled these in from the project's own account,
     // which may not be the lead's.
     ...(seat && desk().accounts.some((a) => a.id === seat.accountId) ? seat : {}),
@@ -296,7 +294,7 @@ export function openCrew(leadId: string): string | null {
     return leadId;
   }
   if (crew.fresh || !crew.leadSession) {
-    const chatId = newLead(project.id, crew.leadTool, crew.lead, crew.title ?? NEW_CREW);
+    const chatId = newLead(project.id, crew.leadTool, crew.lead, crew.title ?? NEW_CREW, crew.permission);
     if (chatId) adopt(crew, chatId);
     return chatId;
   }
@@ -337,6 +335,36 @@ export function renameCrew(leadId: string, title: string) {
   if (crew.fresh || !crew.leadSession) return;
   desk().setPreferences({ sessionTitles: { ...desk().preferences.sessionTitles, [`${crew.leadTool}:${crew.leadSession}`]: title } });
   window.dispatchEvent(new Event("desk-sessions-changed"));
+}
+
+/** Changes what a crew may do, now and for members it starts later. Read-only members, and
+ *  any somewhere untrusted, keep what they have. */
+function applyPermission(leadId: string, permission: CrewPermission) {
+  const crew = crews()[leadId];
+  if (!crew || !trustedCrew(crew)) return;
+  patchCrew(leadId, () => ({ permission }));
+  for (const m of crew.members) {
+    const chat = m.chatId ? chats()[m.chatId] : undefined;
+    const mode = memberMode(m.tool, permission, m.readonly);
+    if (chat && mode && chat.mode !== mode && !m.readonly && trustedCrew(crew, m)) setMode(chat.id, mode);
+  }
+}
+
+chatExtras.leadMode = (leadId, mode) => {
+  const crew = crews()[leadId];
+  const permission = crew && permissionFromLead(mode, crew.permission);
+  if (permission) applyPermission(leadId, permission);
+};
+
+/** Sets a crew's permission from its card: the lead's and its members'. */
+export function setCrewPermission(leadId: string, permission: CrewPermission) {
+  const crew = crews()[leadId];
+  if (!crew || crew.permission === "readonly" || permission === "readonly") return;
+  if (!trustedCrew(crew)) { desk().toast(UNTRUSTED); return; }
+  applyPermission(leadId, permission);
+  const lead = chats()[leadId];
+  const mode = leadMode(crew.leadTool, permission);
+  if (lead && mode && lead.mode !== mode) setMode(leadId, mode);
 }
 
 export function setCrewIcon(leadId: string, icon: string) {
@@ -619,8 +647,8 @@ function bindReopened() {
     const crew = saved.find((c) => c.leadTool === chat.tool && c.leadSession === chat.sessionId);
     // Not where it isn't trusted: that chat stays an ordinary, restricted one.
     if (!crew || !trustedCrew(crew) || untrustedPath(chat.cwd)) continue;
-    // Its own model and effort, not the account's defaults. Permissions start over, as in any chat.
-    useChats.getState().patch(chat.id, { crew: { role: "lead" }, ...(crew.lead ? { model: crew.lead.model, effort: crew.lead.effort } : {}) });
+    // Its own model, effort and permission, not the defaults for other chats.
+    useChats.getState().patch(chat.id, { crew: { role: "lead" }, ...(chat.proc == null ? { mode: leadMode(chat.tool, crew.permission) } : {}), ...(crew.lead ? { model: crew.lead.model, effort: crew.lead.effort } : {}) });
     adopt(crew, chat.id);
     const interrupted = crew.members.filter((m) => m.state === "interrupted").map((m) => m.name);
     if (interrupted.length) enqueue(chat.id, `<crew-report>\nDesk restarted. Interrupted: ${interrupted.join(", ")}. desk crew send <name> -- "continue" resumes one.\n</crew-report>`);

@@ -128,6 +128,8 @@ export interface Chat {
  *  avoid an import cycle). Instructions go in --append-system-prompt, Codex's
  *  developer_instructions, or an ACP first-prompt tag. */
 export const chatExtras = {
+  /** You changed the permission mode of a crew lead's chat. */
+  leadMode: (_chatId: string, _mode: string) => {},
   env: (_chat: Chat): Record<string, string> => ({}),
   instructions: (_chat: Chat): string => "",
   claudeArgs: (_chat: Chat): string[] => [],
@@ -357,9 +359,16 @@ export function newChat(projectId: string, tool: Agent = lastTool) {
 
 let lastTool: Agent = "claude";
 /** Someone else's checkout starts read-only: plan mode for Claude, a read-only sandbox for Codex.
+ *  Elsewhere, chats start with the mode you last picked for that agent.
  *  ACP agents start in their own default mode (empty); they don't run in untrusted checkouts. */
-const defaultMode = (tool: Agent, project?: Project, cwd?: string) =>
-  isAcpAgent(tool) ? "" : project?.untrusted || (cwd && untrustedPath(cwd)) ? (tool === "claude" ? "plan" : "read-only") : tool === "claude" ? "default" : "workspace-write";
+function defaultMode(tool: Agent, project?: Project, cwd = project?.path) {
+  if (tool !== "claude" && tool !== "codex") return "";
+  if (project?.untrusted || (cwd && untrustedPath(cwd))) return tool === "claude" ? "plan" : "read-only";
+  const last = desk().preferences.chatModes?.[tool];
+  return last && remembered(tool, last) ? last : tool === "claude" ? "default" : "workspace-write";
+}
+/** Plan mode is for one task, so it isn't carried over to other chats. */
+const remembered = (tool: "claude" | "codex", mode: string) => mode !== "plan" && (tool === "claude" ? CLAUDE_MODES : CODEX_MODES).some((m) => m.id === mode);
 /** The model and effort an account's new chats start with. */
 const seed = (account: Account | undefined) => ({ model: account?.model ?? "", effort: account?.effort ?? "" });
 /** Trust follows the folder the agent runs in, as well as the project the chat is filed under. */
@@ -584,6 +593,7 @@ function finishTurn(chatId: string) {
       ...(c.stopping ? [{ kind: "notice" as const, id: uid(), text: "Stopped." }] : []),
     ],
   }));
+  if (stale.delete(chatId)) restart(chatId);
   const chat = chats().chats[chatId];
   const project = desk().projects.find((p) => p.id === chat?.projectId);
   // Crew members report to their lead instead; only what needs you (approvals) alerts.
@@ -716,7 +726,9 @@ async function startClaude(chatId: string) {
     "--permission-prompt-tool", "stdio",
     ...(untrusted(chat) ? UNTRUSTED_CLAUDE_ARGS : []),
     "--permission-mode", chat.mode,
-    ...(chat.mode === "bypassPermissions" ? ["--allow-dangerously-skip-permissions"] : []),
+    // Doesn't skip anything by itself: it lets setMode switch to Full access mid-turn, which
+    // Claude Code otherwise refuses. Every other mode, plan included, asks just the same.
+    ...(chat.mode === "bypassPermissions" || !untrusted(chat) ? ["--allow-dangerously-skip-permissions"] : []),
     ...(chat.model ? ["--model", chat.model] : []),
     ...(chat.effort ? ["--effort", chat.effort] : []),
     // Questions come as plain text instead; the chat has no card for answering them.
@@ -726,10 +738,15 @@ async function startClaude(chatId: string) {
     ...claudeMcpArgs(mcp),
     ...(state === "resumable" ? ["--resume", sessionId] : ["--session-id", sessionId]),
   ];
+  stale.delete(chatId);
+  modeRequests.delete(chatId);
   const parser = claudeParser(chatId);
   const proc = await agentSpawn({ cwd: chat.cwd, args, env, unset, stdin: true }, (line) => parser(line, proc), target);
   chats().patch(chatId, { proc, sessionId, accountId: account.id, saved: state === "resumable" || chat.saved });
   await agentWrite(proc, JSON.stringify({ type: "control_request", request_id: `init-${uid()}`, request: { subtype: "initialize" } })).catch(() => {});
+  // Changed while it was starting.
+  const mode = chats().chats[chatId]?.mode;
+  if (mode && mode !== chat.mode) switchClaude(chatId, proc, mode);
 }
 
 /** Whether a question can be allowed just this once. Some ACP agents only offer
@@ -752,17 +769,51 @@ export function answer(chatId: string, requestId: string, allow: boolean, onceOn
   updateItems(chatId, (items) => upsert(items, { ...item, state: allow ? "allowed" : "denied" }));
 }
 
-/** Changes the permission mode, live when Claude Code is running. */
+/** Changes the permission mode: live for Claude Code, from the next message for Codex.
+ *  Only for the user's own choices: your pick becomes the default for new chats, and a
+ *  crew lead's is passed on to its crew. */
 export function setMode(chatId: string, mode: string) {
   const chat = chats().chats[chatId];
   if (!chat) return;
   chats().patch(chatId, { mode });
-  if (isAcpAgent(chat.tool)) void applyChoice(chatId, "mode");
-  else if (chat.tool === "claude" && chat.proc != null) {
-    // Full access needs a flag at start-up, so that one restarts the process.
-    if (mode === "bypassPermissions" || chat.mode === "bypassPermissions") restart(chatId);
-    else void agentWrite(chat.proc, JSON.stringify({ type: "control_request", request_id: `mode-${uid()}`, request: { subtype: "set_permission_mode", mode } })).catch(() => {});
+  if (chat.tool === "claude" || chat.tool === "codex") {
+    if (!chat.crew && !untrusted(chat) && remembered(chat.tool, mode)) desk().setPreferences({ chatModes: { ...desk().preferences.chatModes, [chat.tool]: mode } });
+  } else void applyChoice(chatId, "mode");
+  if (chat.tool === "claude" && chat.proc != null) switchClaude(chatId, chat.proc, mode);
+  if (chat.tool === "codex" && chat.status !== "idle" && mode !== chat.mode) {
+    const label = CODEX_MODES.find((m) => m.id === mode)?.label ?? mode;
+    updateItems(chatId, (items) => [...items, { kind: "notice", id: uid(), text: `${label} applies from the next message. Codex can't change it while it's working.` }]);
   }
+  if (chat.crew?.role === "lead") chatExtras.leadMode(chatId, mode);
+}
+
+/** Each chat's latest mode change that Claude Code hasn't answered yet. */
+const modeRequests = new Map<string, string>();
+
+function switchClaude(chatId: string, proc: number, mode: string) {
+  const id = `mode-${uid()}`;
+  modeRequests.set(chatId, id);
+  void agentWrite(proc, JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "set_permission_mode", mode } })).catch(() => modeAnswered(chatId, id, false));
+}
+
+/** If it couldn't switch (it was started without the option), it restarts in the new mode after this turn. */
+function modeAnswered(chatId: string, id: string, ok: boolean) {
+  if (modeRequests.get(chatId) !== id) return;
+  modeRequests.delete(chatId);
+  const chat = chats().chats[chatId];
+  if (ok || !chat) return;
+  if (chat.status !== "idle") {
+    const label = CLAUDE_MODES.find((m) => m.id === chat.mode)?.label ?? chat.mode;
+    updateItems(chatId, (items) => [...items, { kind: "notice", id: uid(), text: `Claude Code couldn't switch to ${label} while working. It will restart in that mode after this turn.` }]);
+  }
+  restart(chatId);
+}
+
+/** Shows the mode Claude Code says it's in: approving a plan, for one, changes it. */
+function showMode(chatId: string, mode: unknown) {
+  if (modeRequests.has(chatId) || stale.has(chatId)) return; // Your own choice is on its way.
+  const known = CLAUDE_MODES.find((m) => m.id === (mode === "manual" ? "default" : mode));
+  if (known && chats().chats[chatId]?.mode !== known.id) chats().patch(chatId, { mode: known.id });
 }
 
 export function setModel(chatId: string, model: string) {
@@ -851,10 +902,15 @@ function saveCommands(key: string, record: Json) {
   return true;
 }
 
-/** Ends an idle Claude Code process so the next message starts it with new settings. */
+/** Chats whose Claude Code process restarts once its turn ends. */
+const stale = new Set<string>();
+
+/** Ends a Claude Code process, after its turn if it's working, so the next message starts
+ *  it with new settings. */
 function restart(chatId: string) {
   const chat = chats().chats[chatId];
-  if (!chat || chat.proc == null || chat.status !== "idle") return;
+  if (!chat || chat.proc == null) return;
+  if (chat.status !== "idle") { stale.add(chatId); return; }
   const proc = chat.proc;
   chats().patch(chatId, { proc: null });
   void agentKill(proc);
@@ -978,6 +1034,7 @@ function claudeParser(chatId: string) {
         return;
       case "system":
         if (record.subtype === "init" && record.session_id) chats().patch(chatId, { sessionId: record.session_id, saved: true });
+        if (record.subtype === "init" || record.subtype === "status") showMode(chatId, record.permissionMode);
         return;
       case "control_request": {
         const request = record.request ?? {};
@@ -988,6 +1045,7 @@ function claudeParser(chatId: string) {
         return;
       }
       case "control_response":
+        if (String(record.response?.request_id).startsWith("mode-")) { modeAnswered(chatId, record.response.request_id, record.response.subtype === "success"); return; }
         saveCommands(commandKey(chat), record);
         return;
       case "control_cancel_request":

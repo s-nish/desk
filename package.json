@@ -26,7 +26,8 @@
     "test:sidebar": "node tests/sidebar.mjs",
     "test:browser-ui": "node tests/browser-ui.mjs",
     "test:remote": "node tests/remote.mjs",
-    "test:crew": "node tests/crew.mjs"
+    "test:crew": "node tests/crew.mjs",
+    "test:permissions": "node tests/permissions.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

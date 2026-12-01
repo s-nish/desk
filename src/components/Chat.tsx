@@ -238,7 +238,7 @@ function LeadTabIcon({ leadId }: { leadId: string }) {
 /** "Lead" on a crew lead, "Crew of …" on a member (which opens its lead). */
 function CrewBadge({ chat }: { chat: Chat }) {
   const lead = useChats((s) => (chat.crew?.role === "member" ? s.chats[chat.crew.leadId] : undefined));
-  if (chat.crew?.role === "lead") return <span className="crew-badge" title="Plans and hands work to its crew; asks before changing anything itself"><Users size={11} />Lead · delegates</span>;
+  if (chat.crew?.role === "lead") return <span className="crew-badge" title="Plans and hands work to its crew. Changing its permission changes the crew's too."><Users size={11} />Lead · delegates</span>;
   if (chat.crew?.role === "member") return <button className="crew-badge is-link" disabled={!lead} onClick={() => lead && openChatTab(lead.id)} title={lead ? `Open its lead: ${lead.title}` : undefined}><Users size={11} /><span>Crew of {lead?.title ?? "a lead"}</span></button>;
   return null;
 }

@@ -120,6 +120,28 @@ export function memberMode(tool: Agent, permission: CrewPermission, readonly: bo
   return ""; // ACP agents: their own default mode, always in a worktree (crew.ts refuses them read-only).
 }
 
+export const CREW_PERMISSION_LABEL: Record<CrewPermission, string> = { full: "Full access", ask: "Ask", auto: "Auto-edit", readonly: "Read-only" };
+
+/** Mode the lead's own chat starts in: the crew's permission. A read-only crew's lead
+ *  still has to run `desk crew`, so it gets the usual starting mode. */
+export function leadMode(tool: Agent, permission: CrewPermission): string {
+  return memberMode(tool, permission === "readonly" ? "ask" : permission, false);
+}
+
+/** What a mode picked on the lead means for its crew, or null for nothing. A read-only crew
+ *  stays that way: its members have no worktree of their own to change. */
+export function permissionFromLead(mode: string, current: CrewPermission): CrewPermission | null {
+  if (current === "readonly") return null;
+  switch (mode) {
+    case "bypassPermissions": case "danger-full-access": return "full";
+    case "acceptEdits": return "auto";
+    case "default": return "ask";
+    // Codex's sandbox covers both Ask and Auto-edit.
+    case "workspace-write": return current === "full" ? "ask" : current;
+    default: return null;
+  }
+}
+
 /** Who a spawn gets. A role the user set wins over whatever flags the lead passed;
  *  otherwise the lead's own choice. A string is the reason it can't start. */
 export function resolveSeat(

@@ -84,6 +84,8 @@ export interface Preferences {
   chatToolsOpen: boolean;
   /** New chats start in their own Git worktree, made when the first message is sent. */
   chatWorktree: boolean;
+  /** The permission you last picked for Claude Code and Codex chats; new and reopened chats start with it. */
+  chatModes?: { claude?: string; codex?: string };
   /** Accounts you removed. Desk finds them on disk again at every launch, so it
    *  remembers not to add them back. Adding the account again clears it. */
   removedAccounts?: string[];

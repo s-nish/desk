@@ -43,6 +43,21 @@ check("names are cleaned to file-safe slugs", () => {
   assert.equal(core.cleanName("x".repeat(50)).length, 32);
 });
 
+check("the lead follows the crew's permission, and the crew follows the lead", () => {
+  assert.equal(core.leadMode("claude", "full"), "bypassPermissions");
+  assert.equal(core.leadMode("claude", "auto"), "acceptEdits");
+  assert.equal(core.leadMode("codex", "full"), "danger-full-access");
+  assert.equal(core.leadMode("claude", "readonly"), "default");
+  assert.equal(core.leadMode("codex", "readonly"), "workspace-write", "it has to reach Desk");
+  assert.equal(core.leadMode("grok", "full"), "");
+  assert.equal(core.permissionFromLead("bypassPermissions", "ask"), "full");
+  assert.equal(core.permissionFromLead("default", "full"), "ask");
+  assert.equal(core.permissionFromLead("workspace-write", "full"), "ask");
+  assert.equal(core.permissionFromLead("workspace-write", "auto"), "auto");
+  assert.equal(core.permissionFromLead("plan", "full"), null, "planning doesn't change the crew");
+  assert.equal(core.permissionFromLead("bypassPermissions", "readonly"), null, "read-only crews stay read-only");
+});
+
 check("modes follow the crew permission", () => {
   assert.equal(core.memberMode("claude", "ask", false), "default");
   assert.equal(core.memberMode("claude", "full", false), "bypassPermissions");

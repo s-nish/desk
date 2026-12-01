@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUp, Check, CircleAlert, CircleCheck, CircleDashed, CircleX, Compass, ExternalLink, GitBranch, GitMerge, Square, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, Check, ChevronDown, CircleAlert, CircleCheck, CircleDashed, CircleX, Compass, ExternalLink, GitBranch, GitMerge, Square, Users, X } from "lucide-react";
 import { TOOL_LABEL, useDesk } from "../store";
 import { mergeWorktree, rootProject } from "../actions";
 import { ipc } from "../ipc";
 import { answer, enqueue, send, stop, useChats, type Chat } from "../chat";
-import { endCrew, openCrew, peek, peekMember, resumeMember, useCrewActivity, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { endCrew, openCrew, peek, peekMember, resumeMember, setCrewPermission, useCrewActivity, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { CREW_PERMISSION_LABEL } from "../crewCore";
+import { openMenu } from "./Menu";
 import { petFor } from "../crewPets";
 import { PetIcon, PetTile } from "./CrewPet";
 import { DotLoader } from "./DotLoader";
@@ -121,6 +123,11 @@ function CrewCard({ crew, active }: { crew: Crew; active: boolean }) {
         <PetIcon pet={petFor(crew.icon, crew.id ?? crew.leadId)} />
         <span><strong>{name}</strong><small>{leadBusy ? <><DotLoader size={10} />Lead is thinking</> : crew.fresh ? "Not started yet" : crew.status || (crew.members.length ? "Lead waits for the crew" : "Ready")}</small></span>
       </button>
+      {crew.permission === "readonly"
+        ? <span className="crew-permission" title="This crew was made read-only, so it stays that way">{CREW_PERMISSION_LABEL.readonly}</span>
+        : <button className="crew-permission" aria-label={`Permissions: ${CREW_PERMISSION_LABEL[crew.permission]}`} title="What the lead and crew may do. Read-only members stay read-only." onClick={(e) => openMenu(e.currentTarget, (["full", "auto", "ask"] as const).map((p) => ({ label: CREW_PERMISSION_LABEL[p], checked: p === crew.permission, onSelect: () => setCrewPermission(crew.leadId, p) })))}>
+          {CREW_PERMISSION_LABEL[crew.permission]}<ChevronDown size={11} />
+        </button>}
       <button className="icon-btn" aria-label="Remove this crew" title="Remove this crew" onClick={() => confirmRemoveCrew(crew, name)}><X size={13} /></button>
     </header>
     {total > 0 && <div className="crew-progress" title={`${done} of ${total} done`}>
