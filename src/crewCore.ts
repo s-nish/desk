@@ -264,6 +264,7 @@ export function leadInstructions(opts: { maxParallel: number; permission: CrewPe
     "6. Never merge branches or push yourself. When work is ready, tell the user which branches to review and merge.",
     "7. Keep the user's attention for what needs them. After each turn run desk crew report with a one-line status, and end with a short summary: done, in progress, needs you.",
     opts.permission === "full" ? "Crew run without asking, each in its own worktree." : opts.permission === "ask" ? "Crew ask the user before edits or commands; a crew member waiting on the user shows as waiting." : opts.permission === "auto" ? "Crew edit their own worktree without asking." : "Crew are read-only: they can read and report, not change files.",
+    ...(opts.permission === "readonly" ? [] : ["The user can change this at any time in Desk, so go by how the crew shows up, not only by this."]),
     `Agents and accounts available: ${opts.agents}`,
   ].join("\n");
 }
