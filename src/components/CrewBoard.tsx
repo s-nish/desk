@@ -6,7 +6,7 @@ import { ipc } from "../ipc";
 import { answer, enqueue, send, stop, useChats, type Chat } from "../chat";
 import { endCrew, openCrew, peek, peekMember, resumeMember, useCrewActivity, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
 import { petFor } from "../crewPets";
-import { PetTile } from "./CrewPet";
+import { PetIcon, PetTile } from "./CrewPet";
 import { DotLoader } from "./DotLoader";
 import { ToolLogo } from "./ToolLogo";
 import { Item } from "./Chat";
@@ -117,9 +117,9 @@ function CrewCard({ crew, active }: { crew: Crew; active: boolean }) {
   const total = crew.members.filter((m) => m.state !== "stopped").length;
   return <section className={"crew-card" + (active ? " is-active" : "")}>
     <header className="crew-card-head">
-      <button className="crew-lead" onClick={() => openCrew(crew.leadId)} title="Open the lead's chat">
-        <ToolLogo tool={crew.leadTool} size={14} />
-        <span><strong>{name}</strong><small>{leadBusy ? <><DotLoader size={10} />Lead is thinking</> : crew.fresh ? "Waiting for your first message" : crew.status || (crew.members.length ? "Lead waits for the crew" : "Ready")}</small></span>
+      <button className="crew-lead" onClick={() => openCrew(crew.leadId)} title={`Open the lead's chat (${TOOL_LABEL[crew.leadTool]})`}>
+        <PetIcon pet={petFor(crew.icon, crew.id ?? crew.leadId)} />
+        <span><strong>{name}</strong><small>{leadBusy ? <><DotLoader size={10} />Lead is thinking</> : crew.fresh ? "Not started yet" : crew.status || (crew.members.length ? "Lead waits for the crew" : "Ready")}</small></span>
       </button>
       <button className="icon-btn" aria-label="Remove this crew" title="Remove this crew" onClick={() => confirmRemoveCrew(crew, name)}><X size={13} /></button>
     </header>
