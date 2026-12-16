@@ -44,6 +44,20 @@ fn is_sign_in(url: &Url) -> bool {
     host == "accounts.google.com" || host == "appleid.apple.com" || under("x.com") || under("twitter.com")
 }
 
+/// Pages a sign-in popup may show. Anything else (a popup opened blank by an ad, then
+/// sent elsewhere) goes to the default browser instead of a chromeless Desk window.
+fn popup_may_show(url: &Url) -> bool {
+    if url.scheme() == "about" {
+        return url.as_str() == "about:blank";
+    }
+    if url.scheme() != "https" {
+        return false;
+    }
+    let host = url.host_str().unwrap_or("");
+    let under = |d: &str| host == d || host.ends_with(&format!(".{d}"));
+    host == "accounts.google.com" || host == "accounts.youtube.com" || host == "appleid.apple.com" || host == "idmsa.apple.com" || under("x.com") || under("twitter.com")
+}
+
 /// WebKit doesn't close a popup when its page calls window.close(); this asks Desk to.
 const CLOSE_SHIM: &str = r#"(() => { if (window.opener) window.close = () => { location.href = "desk-close://popup"; }; })();"#;
 
@@ -61,9 +75,11 @@ fn sign_in_popup(app: &AppHandle, url: &Url, features: tauri::webview::NewWindow
         .user_agent(SAFARI)
         .initialization_script(CLOSE_SHIM)
         .on_navigation(move |u| {
-            if u.scheme() != "desk-close" {
+            if u.scheme() != "desk-close" && popup_may_show(u) {
                 return true;
             }
+            // desk-close, or a page that isn't sign-in: close the popup (and open that page outside).
+            open_outside(u);
             let (app, label) = (closer.clone(), me.clone());
             tauri::async_runtime::spawn(async move {
                 if let Some(w) = app.get_webview_window(&label) {
@@ -243,6 +259,13 @@ mod tests {
         let ok = |u: &str| is_sign_in(&Url::parse(u).unwrap());
         assert!(ok("https://accounts.google.com/gsi/select?x=1") && ok("https://appleid.apple.com/auth") && ok("https://api.x.com/a") && ok("about:blank"));
         assert!(!ok("https://example.com/") && !ok("https://evilx.com/") && !ok("https://google.com.evil.io/"));
+    }
+
+    #[test]
+    fn popups_only_show_sign_in_pages() {
+        let ok = |u: &str| popup_may_show(&Url::parse(u).unwrap());
+        assert!(ok("about:blank") && ok("https://accounts.google.com/o/oauth2") && ok("https://appleid.apple.com/auth") && ok("https://x.com/i/flow/login"));
+        assert!(!ok("https://evil.example/login") && !ok("http://x.com/") && !ok("about:srcdoc") && !ok("data:text/html,hi") && !ok("https://evilx.com/"));
     }
 
     #[test]
