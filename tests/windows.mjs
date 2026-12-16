@@ -66,7 +66,7 @@ try {
   await main.waitForTimeout(200);
   assert.ok(await main.evaluate(() => window.testCalls.some((c) => c.cmd === 'window_new')), '⇧⌘N opens a window');
   await main.keyboard.press('Meta+Alt+N');
-  await main.getByText(/New SSH connection|SSH connection/).first().waitFor();
+  await main.getByText(/New connection|New SSH connection/).first().waitFor();
   await main.keyboard.press('Escape');
 
   // The extra window: no projects, the main window's settings.

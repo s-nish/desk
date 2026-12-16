@@ -1,21 +1,26 @@
 import { Markdown as SharedMarkdown } from "../markdown";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowUp, GitBranch, Pencil, Trash2, FileText, Image as ImageIcon, Paperclip, Check, ChevronDown, ChevronRight, Ellipsis, Gauge, LoaderCircle, Plus, Server, Slash, Square, SquareTerminal, UserRound, X } from "lucide-react";
+import { ArrowUp, GitBranch, Pencil, Trash2, FileText, Image as ImageIcon, Paperclip, Check, ChevronDown, ChevronRight, Ellipsis, ShieldCheck, LoaderCircle, Plus, Slash, Square, SquareTerminal, Users, X } from "lucide-react";
 import { AGENTS, TOOL_LABEL, TOOL_SHORT, useDesk } from "../store";
-import { closeTab, openTerminal } from "../actions";
-import { TerminalPane, cleanTitle } from "./Workspace";
-import { Home } from "./Home";
-import { useTabReorder } from "./useTabReorder";
+import { openTerminal } from "../actions";
 import { openBrowser } from "./Browser";
 import { ipc } from "../ipc";
 import { openMenu } from "./Menu";
 import {
-  CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_MODES, CODEX_MODES, LOCAL_COMMANDS, acpOptions, answer, releaseAcp, chatBusy, closeChat, codexModelList, commandList, loadClaudeCommands,
-  attach, attachBlob, detach, closeStripTab, markUnread, setWorktree, moveStripTab, loadCodexModels, newChat, showStripTab, openSession, send, sendNext, enqueue, unqueue, setAccount, setEffort, setMode, setModel, setTool, stop, useChats, type Attachment, type Chat, type ChatItem, type SlashCommand,
+  contextOf, CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_MODES, CODEX_MODES, LOCAL_COMMANDS, acpOptions, answer, releaseAcp, closeChat, codexModelList, commandList, loadClaudeCommands,
+  attach, attachBlob, detach, markUnread, setWorktree, loadCodexModels, newChat, send, sendNext, sendQueuedNow, enqueue, unqueue, setAccount, setEffort, setMode, setModel, setTool, stop, useChats, type Attachment, type Chat, type ChatItem, type SlashCommand,
 } from "../chat";
-import type { Agent, AgentSession, MenuItem, Project, TerminalTab } from "../types";
+import type { Agent, MenuItem, Project } from "../types";
+import { EFFORT_LABEL } from "../modelChoices";
 import { isAcpAgent } from "../acp";
+import { CrewGreeting, CrewStrip, openChatTab } from "./CrewBoard";
+import { Parade } from "./Parade";
+import { useCrews } from "../crew";
+import { petFor } from "../crewPets";
+import { PetIcon } from "./CrewPet";
+import { DotLoader } from "./DotLoader";
+import { EffortBars, ModelEffortPopover } from "./EffortPicker";
 import { ToolLogo } from "./ToolLogo";
 import { Radial, useRadial, type RadialItem } from "./Radial";
 import { deleteConversation, renameConversation } from "../sessionActions";
@@ -63,118 +68,58 @@ export function shortTime(ms: number) {
 
 // Conversation
 
-export function ChatView() {
-  const termId = useChats((s) => s.termId);
-  const chat = useChats((s) => (s.activeId ? s.chats[s.activeId] : undefined));
-  const term = useDesk((s) => (termId ? s.tabs.find((t): t is TerminalTab => t.id === termId && t.type === "terminal") : undefined));
-  const project = useDesk((s) => s.projects.find((p) => p.id === (chat?.projectId ?? s.activeProjectId)));
+const tokens = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
-  // A terminal tab that went away is forgotten. With nothing open, Home shows —
-  // closing the last tab no longer conjures a fresh blank chat.
-  useEffect(() => {
-    if (!term && termId) useChats.setState({ termId: null });
-  }, [term, termId]);
-
+/** A small ring: how much of the context window the conversation fills. Hidden until known. */
+export function ContextRing({ chat, size = 16, label = false }: { chat: Chat; size?: number; label?: boolean }) {
+  const ctx = contextOf(chat);
+  if (!ctx) return null;
+  const pct = Math.round(ctx.share * 100);
+  const r = (size - 3) / 2;
+  const c = 2 * Math.PI * r;
+  const tone = pct >= 95 ? " is-danger" : pct >= 80 ? " is-warn" : "";
+  const tip = `Context: ${pct}% used · ${tokens(ctx.used)} of ${tokens(ctx.window)} tokens\n${100 - pct}% left${pct >= 80 ? ". It will compact soon; /compact does it now." : ""}`;
   return (
-    <main className="workspace chat-main">
-      <ChatTabs />
-      {term ? (
-        <div className="chat-terminal"><TerminalPane tab={term} visible focused /></div>
-      ) : chat && project ? (
-        <Conversation key={chat.id} chat={chat} project={project} />
-      ) : (
-        <div className="stage"><Home mode="chat" /></div>
-      )}
-    </main>
+    <span className={"context-ring" + tone} role="img" aria-label={`Context ${pct}% used, ${100 - pct}% left`} title={tip}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <circle cx={size / 2} cy={size / 2} r={r} className="context-ring-track" />
+        <circle cx={size / 2} cy={size / 2} r={r} className="context-ring-fill" strokeDasharray={`${c * ctx.share} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+      </svg>
+      {label && <span className="context-ring-label">{pct}%</span>}
+    </span>
   );
 }
 
-/** Right-click menu for a conversation in the sidebar or tab strip: an open chat, a past session, or both. */
-function chatMenu(chat: Chat | undefined, at: { x: number; y: number } | Element, session?: AgentSession, project?: Project) {
-  const tool = chat?.tool ?? session!.tool;
-  const title = chat && (chat.items.length || chat.saved) ? chat.title : session?.title ?? "New chat";
-  const target = { tool, title, chat, session };
-  openMenu(at, [
-    ...(chat
-      ? [
-          { label: chat.unread ? "Mark as read" : "Mark as unread", onSelect: () => markUnread(chat.id, !chat.unread) },
-          { label: "Close", icon: <X size={14} />, onSelect: () => closeChat(chat.id) },
-        ]
-      : session && project ? [{ label: "Open", onSelect: () => openSession(session, project) }] : []),
-    { separator: true },
-    { label: "Rename…", icon: <Pencil size={14} />, disabled: !chat?.items.length && !session && !chat?.saved, onSelect: () => renameConversation(target) },
-    { label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => deleteConversation(target) },
-  ]);
-}
-
-/** Open chats and terminal tabs, side by side, like the terminal view's tabs. */
-function ChatTabs() {
-  const strip = useChats((s) => s.strip);
-  const chats = useChats((s) => s.chats);
-  const activeId = useChats((s) => s.activeId);
-  const termId = useChats((s) => s.termId);
-  const tabs = useDesk((s) => s.tabs);
-  const connections = useDesk((s) => s.connections);
-  const projectId = useDesk((s) => s.activeProjectId);
-  const scroller = useRef<HTMLDivElement>(null);
-  const current = termId ? `t:${termId}` : `c:${activeId}`;
-  const reorder = useTabReorder(scroller, moveStripTab);
-
+/** A chat in a workspace pane, like a terminal or a file. */
+export function ChatPane({ chatId, focused }: { chatId: string; focused: boolean }) {
+  const chat = useChats((s) => s.chats[chatId]);
+  const project = useDesk((s) => s.projects.find((p) => p.id === chat?.projectId));
+  const box = useRef<HTMLDivElement>(null);
+  // Moving focus to this pane (⌥←/→, clicking its tab) puts the cursor in its message box.
   useEffect(() => {
-    scroller.current?.querySelector(".chat-tab.is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [current]);
-
-  const items = strip.flatMap((key) => {
-    if (key.startsWith("c:")) {
-      const chat = chats[key.slice(2)];
-      if (!chat) return [];
-      return [{ key, title: chat.items.length || chat.saved ? chat.title : "New chat", icon: <ToolGlyph tool={chat.tool} size={12} />, busy: chatBusy(chat) ?? (chat.unread ? "unread" : null), close: () => closeChat(chat.id), menu: (at: { x: number; y: number }) => chatMenu(chat, at) }];
-    }
-    const tab = tabs.find((t): t is TerminalTab => t.id === key.slice(2) && t.type === "terminal");
-    if (!tab) return [];
-    const connection = tab.sshId ? connections.find((c) => c.id === tab.sshId) : undefined;
-    return [{
-      key,
-      title: tab.sshId ? connection?.name ?? "SSH" : cleanTitle(tab.title) || TOOL_LABEL[tab.tool],
-      icon: tab.sshId ? <Server size={12} /> : <SquareTerminal size={12} />,
-      busy: tab.busy && tab.status === "running" ? "running" : tab.attention ? "waiting" : null,
-      close: () => { closeStripTab(key); closeTab(tab.id); },
-      menu: undefined as ((at: { x: number; y: number }) => void) | undefined,
-    }];
-  });
-
+    const el = box.current;
+    if (focused && el && !el.contains(document.activeElement)) el.querySelector<HTMLTextAreaElement>(".chat-composer textarea")?.focus({ preventScroll: true });
+  }, [focused]);
   return (
-    <div className="chat-tabs" role="tablist" aria-label="Open chats">
-      <div className={"chat-tabs-scroll" + (reorder.landing?.before === null ? " has-drop-at-end" : "")} ref={scroller} onClickCapture={(e) => { if (reorder.suppressClick.current) { e.preventDefault(); e.stopPropagation(); } }}>
-        {items.map((t, i) => (
-          <div
-            key={t.key}
-            data-tab-id={t.key}
-            role="tab"
-            tabIndex={0}
-            aria-selected={t.key === current}
-            className={"chat-tab" + (t.key === current ? " is-active" : "") + (reorder.draggingId === t.key ? " is-dragging-tab" : "") + (reorder.landing?.before === t.key ? " is-drop-before" : "")}
-            title={t.title + "\nDrag to reorder"}
-            onPointerDown={(e) => reorder.start(t.key, e)}
-            onClick={() => showStripTab(t.key)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") showStripTab(t.key);
-              else if (e.altKey && e.shiftKey && e.key === "ArrowLeft" && i > 0) moveStripTab(t.key, items[i - 1].key);
-              else if (e.altKey && e.shiftKey && e.key === "ArrowRight" && i < items.length - 1) moveStripTab(t.key, items[i + 2]?.key ?? null);
-            }}
-            onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); t.close(); } }}
-            onContextMenu={(e) => { if (!t.menu) return; e.preventDefault(); t.menu({ x: e.clientX, y: e.clientY }); }}
-          >
-            {t.busy ? <span className={"chat-dot is-" + t.busy} /> : t.icon}
-            <span className="chat-tab-title">{t.title}</span>
-            <button className="chat-tab-close" aria-label={`Close ${t.title}`} onClick={(e) => { e.stopPropagation(); t.close(); }}><X size={11} /></button>
-          </div>
-        ))}
-      </div>
-      <button className="icon-btn chat-tabs-new" aria-label="New chat" title="New chat (⌘N)" onClick={() => projectId && newChat(projectId)}><Plus size={14} /></button>
+    <div className="chat-main chat-pane" data-chat-id={chatId} ref={box}>
+      {chat && project ? <Conversation key={chat.id} chat={chat} project={project} /> : null}
     </div>
   );
 }
+
+/** A chat tab's own menu items (read state, rename, delete); the tab bar adds split and close. */
+export function chatTabItems(chatId: string): MenuItem[] {
+  const chat = useChats.getState().chats[chatId];
+  if (!chat) return [];
+  const title = chat.items.length || chat.saved || chat.crew ? chat.title : "New chat";
+  const target = { tool: chat.tool, title, chat };
+  return [
+    { label: chat.unread ? "Mark as read" : "Mark as unread", onSelect: () => markUnread(chat.id, !chat.unread) },
+    { label: "Rename…", icon: <Pencil size={14} />, disabled: !chat.items.length && !chat.saved, onSelect: () => renameConversation(target) },
+    { label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => deleteConversation(target) },
+  ];
+}
+
 
 function Conversation({ chat, project }: { chat: Chat; project: Project }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -202,23 +147,95 @@ function Conversation({ chat, project }: { chat: Chat; project: Project }) {
     <div className="chat-body">
       <header className="chat-head">
         <div className="chat-head-title">
-          <strong title={chat.title}>{empty ? "New chat" : chat.title}</strong>
-          <span className="chat-head-meta"><ToolGlyph tool={chat.tool} size={12} />{TOOL_LABEL[chat.tool]}{account && <span>· {account.name}</span>}<span>· {project.name}</span></span>
+          <strong title={chat.title}>{empty && !chat.crew ? "New chat" : chat.title}</strong>
+          <span className="chat-head-meta"><ToolGlyph tool={chat.tool} size={12} />{TOOL_LABEL[chat.tool]}{account && <span>· {account.name}</span>}<span>· {project.name}</span><CrewBadge chat={chat} /></span>
         </div>
         <button className="icon-btn" aria-label="Chat actions" onClick={(e) => menu(e.currentTarget)}><Ellipsis size={15} /></button>
       </header>
+      <div className="chat-scroll-wrap">
+      <MessageRail chat={chat} scroller={scroller} />
       <div className="chat-scroll" ref={scroller} onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
         <div className="chat-thread">
           {chat.truncated && <p className="chat-note">Earlier messages are in the full transcript. Continue in a terminal tab to see everything.</p>}
           {chat.loading && <p className="chat-note"><LoaderCircle size={13} className="is-spinning" />Loading conversation…</p>}
-          {empty && <Intro chat={chat} project={project} />}
+          {chat.crew?.role === "lead" ? !chat.loading && !chat.truncated && <CrewGreeting leadId={chat.id} project={project} /> : empty && <Intro chat={chat} project={project} />}
           {chat.items.map((item, i) => (item.kind === "approval" && item.state === "allowed" && item.tool !== "ExitPlanMode") ? null : <Fragment key={item.id}><Item item={item} chat={chat} />{showDuration(chat, i) && <p className="chat-worked">Worked for {duration(chat.lastTurnMs!)}</p>}</Fragment>)}
           {chat.status !== "idle" && <Working chat={chat} />}
         </div>
       </div>
+      </div>
+      {chat.crew?.role === "lead" && <CrewStrip leadId={chat.id} />}
       <Composer chat={chat} />
     </div>
   );
+}
+
+/** One line per message you sent, at the thread's right edge: hover for the message, click to
+ *  jump back to it. The line for the message you're reading is longer and brighter. */
+function MessageRail({ chat, scroller }: { chat: Chat; scroller: React.RefObject<HTMLDivElement | null> }) {
+  const mine = useMemo(() => chat.items.filter((i): i is Extract<ChatItem, { kind: "user" }> => i.kind === "user" && !i.text.startsWith("<crew-report>")), [chat.items]);
+  const [current, setCurrent] = useState(-1);
+  const [hover, setHover] = useState<{ i: number; top: number } | null>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const update = () => {
+      const line = el.getBoundingClientRect().top + el.clientHeight / 3;
+      let at = -1;
+      el.querySelectorAll<HTMLElement>("[data-msg-id]").forEach((m) => {
+        const i = mine.findIndex((x) => x.id === m.dataset.msgId);
+        if (i >= 0 && m.getBoundingClientRect().top <= line) at = Math.max(at, i);
+      });
+      setCurrent(at < 0 && mine.length ? 0 : at);
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    return () => el.removeEventListener("scroll", update);
+  }, [scroller, mine]);
+  if (mine.length < 2) return null;
+  const jump = (i: number) => {
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(mine[i].id)}"]`);
+    el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  };
+  const shown = hover ? mine[hover.i] : null;
+  return (
+    <nav className="msg-rail" ref={rail} aria-label="Your messages" onMouseLeave={() => setHover(null)}>
+      {mine.map((m, i) => (
+        <button
+          key={m.id}
+          className={"msg-rail-line" + (i === current ? " is-current" : "")}
+          aria-label={`Message ${i + 1}: ${m.text.slice(0, 80)}`}
+          aria-current={i === current || undefined}
+          onClick={() => jump(i)}
+          onMouseEnter={(e) => setHover({ i, top: e.currentTarget.offsetTop + e.currentTarget.offsetHeight / 2 })}
+          onFocus={(e) => setHover({ i, top: e.currentTarget.offsetTop + e.currentTarget.offsetHeight / 2 })}
+          onBlur={() => setHover(null)}
+        ><i /></button>
+      ))}
+      {shown && hover && (
+        <div className="msg-rail-card" style={{ top: hover.top }} role="tooltip">
+          <span className="msg-rail-card-n">You · {hover.i + 1} of {mine.length}</span>
+          <p>{shown.text || shown.attachments?.map((a) => a.name).join(", ")}</p>
+          {!!shown.attachments?.length && shown.text && <span className="msg-rail-card-files"><Paperclip size={11} />{shown.attachments.length} attached</span>}
+        </div>
+      )}
+    </nav>
+  );
+}
+
+/** A crew's character, on its lead's tab. */
+export function LeadTabIcon({ leadId }: { leadId: string }) {
+  const crew = useCrews((s) => s.crews[leadId]);
+  return crew ? <PetIcon pet={petFor(crew.icon, crew.id ?? leadId)} /> : <Users size={12} className="crew-tab-icon" />;
+}
+
+/** "Lead" on a crew lead, "Crew of …" on a member (which opens its lead). */
+function CrewBadge({ chat }: { chat: Chat }) {
+  const lead = useChats((s) => (chat.crew?.role === "member" ? s.chats[chat.crew.leadId] : undefined));
+  if (chat.crew?.role === "lead") return <span className="crew-badge" title="Plans and hands work to its crew. Changing its permission changes the crew's too."><Users size={11} />Lead · delegates</span>;
+  if (chat.crew?.role === "member") return <button className="crew-badge is-link" disabled={!lead} onClick={() => lead && openChatTab(lead.id)} title={lead ? `Open its lead: ${lead.title}` : undefined}><Users size={11} /><span>Crew of {lead?.title ?? "a lead"}</span></button>;
+  return null;
 }
 
 function showDuration(chat: Chat, index: number) {
@@ -244,7 +261,7 @@ function clock(total: number) {
   return `${s}s`;
 }
 
-const COMMAND_NAME: Record<Agent, string> = { claude: "claude", codex: "codex", gemini: "gemini", cursor: "cursor-agent", grok: "grok", opencode: "opencode" };
+const COMMAND_NAME: Record<Agent, string> = { claude: "claude", codex: "codex", gemini: "gemini", cursor: "cursor-agent", grok: "grok", opencode: "opencode", fx: "fx" };
 
 function Intro({ chat, project }: { chat: Chat; project: Project }) {
   return (
@@ -263,14 +280,29 @@ function Working({ chat }: { chat: Chat }) {
   }, []);
   const waiting = chat.items.some((i) => i.kind === "approval" && i.state === "pending");
   const seconds = chat.startedAt ? Math.round((Date.now() - chat.startedAt) / 1000) : 0;
-  return <p className="chat-working"><LoaderCircle size={13} className={waiting ? "" : "is-spinning"} />{waiting ? "Waiting for your answer" : chat.status === "starting" ? "Starting…" : `Working${seconds > 1 ? ` · ${clock(seconds)}` : "…"}`}</p>;
+  return <p className="chat-working">{waiting ? <LoaderCircle size={13} /> : <DotLoader size={13} />}{waiting ? "Waiting for your answer" : chat.status === "starting" ? "Starting…" : `Working${seconds > 1 ? ` · ${clock(seconds)}` : "…"}`}</p>;
 }
 
-function Item({ item, chat }: { item: ChatItem; chat: Chat }) {
+/** Desk's message to a crew lead: a one-line summary that opens to the details. */
+function CrewReport({ text }: { text: string }) {
+  const body = text.replace(/^<crew-report>\n?/, "").replace(/\n?<\/crew-report>\s*$/, "");
+  const heads = [...body.matchAll(/^## (\S+) \(([^)]+)\) (\w+)/gm)].map((m) => `${m[1]} ${m[3]}`);
+  const tally = body.match(/^Crew: (.+?)\./m)?.[1];
+  const summary = heads.length ? heads.join(" · ") : body.split("\n")[0];
+  return (
+    <details className="crew-report">
+      <summary><Users size={12} /><span>{summary}</span>{tally && <small>{tally}</small>}</summary>
+      <Markdown text={body} />
+    </details>
+  );
+}
+
+export function Item({ item, chat }: { item: ChatItem; chat: Chat }) {
   switch (item.kind) {
     case "user":
+      if (item.text.startsWith("<crew-report>")) return <CrewReport text={item.text} />;
       return (
-        <div className="chat-user">
+        <div className="chat-user" data-msg-id={item.id}>
           {item.attachments && <div className="chat-attachments is-sent">{item.attachments.map((a, i) => <AttachmentChip key={a.path || i} attachment={a} />)}</div>}
           {item.text && <div className="chat-bubble">{item.text}</div>}
         </div>
@@ -330,7 +362,6 @@ function ToolRow({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
 /** ACP tool kinds, as the thing being asked for. */
 const APPROVAL_VERB: Record<string, string> = { Edit: "edit a file", Delete: "delete a file", Move: "move a file", Shell: "run a command", Read: "read a file", Fetch: "fetch a page", Search: "search" };
 
-const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", minimal: "Minimal", none: "None" };
 
 /** Continues the chat's conversation in a terminal tab, which switches to the terminal view. */
 function continueInTerminal(chat: Chat) {
@@ -352,7 +383,8 @@ function Composer({ chat }: { chat: Chat }) {
   const account = accounts.find((a) => a.id === chat.accountId);
   const project = useDesk((s) => s.projects.find((p) => p.id === chat.projectId));
   const repo = useDesk((s) => (project ? !!s.branches[project.worktreeOf ?? project.id] : false));
-  const fresh = !chat.saved && !chat.items.length;
+  // A crew's agent, account and folder were chosen when it was created.
+  const fresh = !chat.saved && !chat.items.length && !chat.crew;
   const busy = chat.status !== "idle";
   useChats((s) => s.acpOptions);
   const acp = isAcpAgent(chat.tool);
@@ -369,10 +401,16 @@ function Composer({ chat }: { chat: Chat }) {
     ? [{ id: "", label: "Default model", description: `The model set in ${TOOL_LABEL[chat.tool]}` }, ...(acpModel?.choices ?? []).map((c) => ({ id: c.value, label: c.name, description: c.description }))]
     : chat.tool === "claude" ? CLAUDE_MODELS : [{ id: "", label: "Default model", description: "The model set in Codex" }, ...codexModelList(chat)];
   const model = acp ? { id: chat.model, label: chat.model ? acpLabel(acpModel, chat.model, chat.model) : acpModel ? acpLabel(acpModel, "", "Default model") : "Default model" } : models.find((m) => m.id === chat.model);
-  const efforts = acp ? (acpEffort?.choices ?? []).map((c) => c.value) : chat.tool === "claude" ? CLAUDE_EFFORTS : (codexModelList(chat).find((m) => m.id === chat.model)?.efforts ?? ["low", "medium", "high", "xhigh"]);
+  const efforts = acp ? (acpEffort?.choices ?? []).map((c) => c.value) : chat.tool === "claude" ? CLAUDE_EFFORTS : ((codexModelList(chat).find((m) => m.id === chat.model) ?? (chat.model ? undefined : codexModelList(chat)[0]))?.efforts ?? ["low", "medium", "high", "xhigh"]);
   const effortName = (x: string) => acpEffort?.choices.find((c) => c.value === x)?.name ?? EFFORT_LABEL[x] ?? x;
   const showModes = !acp || modes.length > 0;
   const showEffort = !acp || efforts.length > 0;
+  const effortSteps = [{ id: "", label: "Default" }, ...efforts.map((x) => ({ id: x, label: effortName(x) }))];
+  const toolAccounts = accounts.filter((a) => a.kind === chat.tool);
+  const canPickAccount = fresh && toolAccounts.length > 1;
+  const [modelAt, setModelAt] = useState<Element | null>(null);
+  const closeModel = useCallback(() => setModelAt(null), []);
+  useEffect(() => { if (busy) setModelAt(null); }, [busy]);
 
   useEffect(() => { ref.current?.focus(); }, [chat.id]);
   useEffect(() => {
@@ -476,7 +514,7 @@ function Composer({ chat }: { chat: Chat }) {
       {chat.where && <SandboxStrip chat={chat} />}
       <SandboxHint chat={chat} />
       <div
-        className="chat-composer"
+        className={"chat-composer" + (chat.effort === "ultra" && showEffort ? " is-ultra" + (busy ? " is-working" : "") : "")}
         onDragOver={(e) => { if (e.dataTransfer.types.includes("desk/path")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
         onDrop={(e) => {
           const path = e.dataTransfer.getData("desk/path");
@@ -486,6 +524,7 @@ function Composer({ chat }: { chat: Chat }) {
           ref.current?.focus();
         }}
       >
+        <Parade chatId={chat.id} />
         {slashOpen && (
           <div className="chat-slash" role="listbox" aria-label="Slash commands">
             {commands.map((c, i) => (
@@ -510,6 +549,7 @@ function Composer({ chat }: { chat: Chat }) {
                 <span className="chat-queue-n">{i + 1}</span>
                 <span className="chat-queue-text" title={q.text}>{q.text.trim().split(/\s+/).join(" ") || q.attachments.map((a) => a.name).join(", ")}</span>
                 {q.attachments.length > 0 && <span className="chat-queue-files"><Paperclip size={11} />{q.attachments.length}</span>}
+                <button className="chat-queue-now" title={busy ? "Stop this turn and send this message now" : "Send this message now"} onClick={() => sendQueuedNow(chat.id, q.id)}><ArrowUp size={11} />Send now</button>
                 <button className="icon-btn" aria-label="Remove from queue" title="Remove" onClick={() => unqueue(chat.id, q.id)}><X size={12} /></button>
               </div>
             ))}
@@ -525,7 +565,7 @@ function Composer({ chat }: { chat: Chat }) {
           rows={1}
           onPaste={paste}
           value={text}
-          placeholder={busy ? `Queue a message for when ${TOOL_LABEL[chat.tool]} finishes…` : `Ask ${TOOL_LABEL[chat.tool]}, or type / for commands`}
+          placeholder={chat.crew?.role === "lead" && !busy ? "Message your crew lead, or type / for commands" : busy ? `Queue a message for when ${TOOL_LABEL[chat.tool]} finishes…` : `Ask ${TOOL_LABEL[chat.tool]}, or type / for commands`}
           aria-label="Message"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -553,31 +593,39 @@ function Composer({ chat }: { chat: Chat }) {
           }}
         />
         <div className="chat-composer-row">
-          {fresh
-            ? <AgentPicker chat={chat} />
-            : <span className="chat-chip is-static chat-agent-static" title={TOOL_LABEL[chat.tool]}><ToolGlyph tool={chat.tool} size={14} /><span className="chat-agent-name">{TOOL_SHORT[chat.tool]}</span></span>}
-          <button className="chat-chip" disabled={!fresh} title={fresh ? "Account" : `Account: ${account?.name}. A conversation stays with the account it started on.`} onClick={(e) => pick(e.currentTarget, accounts.filter((a) => a.kind === chat.tool).map((a) => ({ label: a.name, checked: a.id === chat.accountId, onSelect: () => setAccount(chat.id, a.id) })))}>
-            <UserRound size={12} /><span className="chip-label">{account?.name ?? "Default"}</span>{fresh && <ChevronDown size={11} />}
-          </button>
-          {showModes && <button className="chat-chip" title={mode.hint} disabled={acp && !modes.length} onClick={(e) => pick(e.currentTarget, modes.map((m) => ({ label: m.label, hint: m.hint, checked: acp ? m.id === (chat.mode || acpMode?.current) : m.id === chat.mode, onSelect: () => setMode(chat.id, m.id) })))}>
-            {mode.label}<ChevronDown size={11} />
-          </button>}
-          <RunInChip chat={chat} fresh={fresh} repo={repo} />
-          {fresh && repo && !project?.worktreeOf && !chat.where
-            ? <button className="chat-chip" role="switch" aria-checked={!!chat.worktree} title={chat.worktree ? "Your first message creates a branch and worktree for this task, from the latest main. Click to work in the project folder instead." : "Click to give this task its own branch and worktree, so it doesn't touch your project folder."} onClick={() => setWorktree(chat.id, !chat.worktree)}>
-                <GitBranch size={12} /><span className="chip-label">{chat.worktree ? "New worktree" : "Project folder"}</span>
+          <div className="composer-left">
+            <span className="chip-group" title={fresh ? undefined : `${TOOL_LABEL[chat.tool]} · ${account?.name ?? "Default"}. A conversation stays with the account it started on.`}>
+              {fresh
+                ? <AgentPicker chat={chat} />
+                : <span className="chat-agent-static" aria-hidden="true"><ToolGlyph tool={chat.tool} size={14} /></span>}
+              <button className="chat-chip" disabled={!canPickAccount} aria-label={`Account: ${account?.name ?? "Default"}`} title={canPickAccount ? "Account" : undefined} onClick={(e) => pick(e.currentTarget, toolAccounts.map((a) => ({ label: a.name, checked: a.id === chat.accountId, onSelect: () => setAccount(chat.id, a.id) })))}>
+                <span className="chip-label"><b>{TOOL_SHORT[chat.tool]}</b><span className="chip-sep">·</span><span className="chip-account">{account?.name ?? "Default"}</span></span>{canPickAccount && <ChevronDown size={11} />}
               </button>
-            : project?.worktreeOf && <span className="chat-chip is-static" title={`Worktree: ${project.path}`}><GitBranch size={12} /><span className="chip-label">{project.branch ?? project.name}</span></span>}
-          <button className="chat-chip is-icon" aria-label="Attach files" title="Attach files or images (or paste, or drop them here)" onClick={() => void browse()}><Paperclip size={13} /></button>
-          <span className="chat-composer-gap" />
-          <button className="chat-chip" disabled={busy} title="Model" onClick={(e) => pick(e.currentTarget, models.map((m) => ({ label: m.label, hint: m.description, checked: m.id === chat.model, onSelect: () => setModel(chat.id, m.id) })))}>
-            {model?.label ?? chat.model}<ChevronDown size={11} />
-          </button>
-          {showEffort && <button className="chat-chip" disabled={busy} title="Effort: how hard the model thinks" onClick={(e) => pick(e.currentTarget, [{ label: "Default effort", checked: !chat.effort, onSelect: () => setEffort(chat.id, "") }, ...efforts.map((x) => ({ label: effortName(x), checked: x === chat.effort, onSelect: () => setEffort(chat.id, x) }))])}>
-            <Gauge size={12} /><span className="chip-label">{chat.effort ? effortName(chat.effort) : "Effort"}</span><ChevronDown size={11} />
-          </button>}
-          {busy && <button className="chat-send is-stop" aria-label="Stop" title="Stop this turn (queued messages wait)" onClick={() => stop(chat.id)}><Square size={11} fill="currentColor" /></button>}
-          {(!busy || text.trim() || pending.length > 0) && <button className={"chat-send" + (busy ? " is-queue" : "")} aria-label={busy ? "Queue" : "Send"} title={busy ? "Queue (Enter): sends when this turn finishes" : "Send (Enter)"} disabled={!text.trim() && !pending.length} onClick={submit}><ArrowUp size={15} /></button>}
+            </span>
+            {showModes && <button className="chat-chip" title={mode.hint} disabled={acp && !modes.length} onClick={(e) => pick(e.currentTarget, modes.map((m) => ({ label: m.label, hint: m.hint, checked: acp ? m.id === (chat.mode || acpMode?.current) : m.id === chat.mode, onSelect: () => setMode(chat.id, m.id) })))}>
+              <ShieldCheck size={12} /><span className="chip-label">{mode.label}</span><ChevronDown size={11} />
+            </button>}
+            <span className="chip-group">
+              <RunInChip chat={chat} fresh={fresh} repo={repo} />
+              {fresh && repo && !project?.worktreeOf && !chat.where
+                ? <button className={"chat-chip" + (chat.worktree ? " is-on" : "")} role="switch" aria-checked={!!chat.worktree} title={chat.worktree ? "Your first message creates a branch and worktree for this task, from the latest main. Click to work in the project folder instead." : "Click to give this task its own branch and worktree, so it doesn't touch your project folder."} onClick={() => setWorktree(chat.id, !chat.worktree)}>
+                    <GitBranch size={12} /><span className="chip-label">{chat.worktree ? "New worktree" : "Folder"}</span>
+                  </button>
+                : project?.worktreeOf && <span className="chat-chip is-static" title={`Worktree: ${project.path}`}><GitBranch size={12} /><span className="chip-label">{project.branch ?? project.name}</span></span>}
+            </span>
+          </div>
+          <div className="composer-right">
+ <ContextRing chat={chat} size={16} label />
+            <button className="chat-chip is-icon" aria-label="Attach files" title="Attach files or images (or paste, or drop them here)" onClick={() => void browse()}><Paperclip size={13} /></button>
+            <button className={"chat-chip model-chip" + (modelAt ? " is-open" : "")} disabled={busy} title={showEffort ? "Model and effort" : "Model"} aria-haspopup="dialog" aria-expanded={!!modelAt} onClick={(e) => setModelAt(modelAt ? null : e.currentTarget)}>
+              <span className="chip-label">{model?.label ?? chat.model}</span>
+              {showEffort && <><EffortBars steps={effortSteps} value={chat.effort ?? ""} /><span className={"chip-label chip-effort" + (chat.effort === "ultra" ? " is-ultra" : "")}>{chat.effort ? effortName(chat.effort) : "Default"}</span></>}
+              <ChevronDown size={11} />
+            </button>
+            {modelAt && <ModelEffortPopover anchor={modelAt} models={models} model={chat.model} onModel={(id) => setModel(chat.id, id)} steps={showEffort ? effortSteps : []} value={chat.effort ?? ""} onChange={(id) => setEffort(chat.id, id)} onClose={closeModel} />}
+            {busy && <button className="chat-send is-stop" aria-label="Stop" title="Stop this turn (queued messages wait)" onClick={() => stop(chat.id)}><Square size={11} fill="currentColor" /></button>}
+            {(!busy || text.trim() || pending.length > 0) && <button className={"chat-send" + (busy ? " is-queue" : "")} aria-label={busy ? "Queue" : "Send"} title={busy ? "Queue (Enter): sends when this turn finishes" : "Send (Enter)"} disabled={!text.trim() && !pending.length} onClick={submit}><ArrowUp size={15} /></button>}
+          </div>
         </div>
       </div>
       <p className="chat-composer-hint"><Slash size={10} />commands · Enter to {busy ? "queue" : "send"} · Shift+Enter for a new line</p>
@@ -609,7 +657,6 @@ function AgentPicker({ chat }: { chat: Chat }) {
         <span className="chat-agent-icon"><ToolLogo tool={chat.tool} size={15} /></span>
         <span className="chat-agent-plus" aria-hidden="true"><Plus size={10} strokeWidth={3} /></span>
       </button>
-      <span className="chat-agent-name">{TOOL_LABEL[chat.tool]}</span>
       {radial.state && <Radial state={radial.state} items={items} label="Choose an agent" onClosed={radial.close} />}
     </>
   );

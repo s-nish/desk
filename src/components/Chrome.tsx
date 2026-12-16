@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Bell, Command, GitBranch, Globe, MessageCircle, Settings2, Terminal } from "lucide-react";
+import { Bell, Command, GitBranch, Globe, Settings2 } from "lucide-react";
+import { toggleXFeed, XMark } from "./XFeed";
+import { isMain } from "../windows";
 import { homeDir } from "@tauri-apps/api/path";
 import { useShallow } from "zustand/react/shallow";
 import { TOOL_LABEL, isChatTool, projectAccount, shortPath, tabAccount, useDesk, focusedTabId, waitingTabs } from "../store";
@@ -62,8 +64,8 @@ export function TitleBar() {
       </div>
       <div className="titlebar-right" data-tauri-drag-region>
         <WaitingButton />
-        <ViewSwitch />
         <button className={"icon-btn" + (layout.browserOpen ? " is-on" : "")} aria-label="Toggle browser" aria-pressed={!!layout.browserOpen} title="Browser (⌘⇧L)" onClick={() => useDesk.getState().setLayout({ browserOpen: !layout.browserOpen })}><Globe size={15} /></button>
+        {isMain && <button className={"icon-btn" + (layout.xFeedOpen ? " is-on" : "")} aria-label="Toggle X feed" aria-pressed={!!layout.xFeedOpen} title="X feed" onClick={toggleXFeed}><XMark size={13} /></button>}
         <button className="icon-btn" aria-label="Open command palette" title="Command palette (⌘⇧P)" onClick={() => useDesk.getState().setCommandOpen(true)}><Command size={15} /></button>
         <button className="icon-btn" aria-label="Open settings" title="Settings (⌘,)" onClick={() => useDesk.getState().setModal({ kind: "settings" })}><Settings2 size={15} /></button>
         <button
@@ -76,19 +78,6 @@ export function TitleBar() {
         </button>
       </div>
     </header>
-  );
-}
-
-/** Flips between terminal tabs and the chat view. */
-function ViewSwitch() {
-  const mode = useDesk((s) => s.preferences.uiMode);
-  const set = (uiMode: "terminal" | "chat") => useDesk.getState().setPreferences({ uiMode });
-  return (
-    <div className={"view-switch is-" + mode} role="radiogroup" aria-label="Agent view">
-      <span className="view-switch-pill" aria-hidden="true" />
-      <button role="radio" aria-checked={mode === "terminal"} aria-label="Terminal view" className={mode === "terminal" ? "is-on" : ""} title="Terminal view" onClick={() => set("terminal")}><Terminal size={15} strokeWidth={2} /></button>
-      <button role="radio" aria-checked={mode === "chat"} aria-label="Chat view" className={mode === "chat" ? "is-on" : ""} title="Chat view" onClick={() => set("chat")}><MessageCircle size={14} strokeWidth={2} /></button>
-    </div>
   );
 }
 

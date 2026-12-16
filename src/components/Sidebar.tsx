@@ -1,13 +1,16 @@
-import { useState } from "react";
-import { ChevronDown, ChevronRight, Copy, Ellipsis, Eye, Folder, FolderOpen, FolderSearch, GitBranch, GitBranchPlus, GitMerge, KeyRound, LogIn, Palette, Pencil, Plug, Plus, Server, SquareTerminal, Trash2 } from "lucide-react";
-import { ACCOUNT_COLORS, ACCOUNT_KINDS, EXTRA_AGENTS, TOOL_LABEL, isChatTool, projectAccount, useDesk } from "../store";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ChevronDown, ChevronRight, Copy, Ellipsis, Eye, Folder, FolderOpen, FolderSearch, GitBranch, GitBranchPlus, GitMerge, KeyRound, LogIn, Palette, Pencil, Plug, Plus, Server, Trash2 } from "lucide-react";
+import { ACCOUNT_COLORS, ACCOUNT_KINDS, TOOL_LABEL, isChatTool, projectAccount, useDesk } from "../store";
+import { extraAgents, startItems } from "./newTabs";
 import { ToolLogo } from "./ToolLogo";
-import { chooseProjectAccount, connectionLabel, deleteConnection, mergeWorktree, openConnection, openTerminal, removeAccount, removeProject, removeWorktree, saveConnection } from "../actions";
+import { chooseProjectAccount, connectionLabel, deleteConnection, mergeWorktree, openConnection, removeAccount, removeProject, removeWorktree, saveConnection } from "../actions";
 import { ipc } from "../ipc";
 import { useExpanded } from "./Chat";
-import { useChats } from "../chat";
+import { chatBusy, useChats } from "../chat";
+import { DotLoader } from "./DotLoader";
 import { openMenu } from "./Menu";
-import type { Account, AccountKind, Agent, MenuItem, Project, SshConnection } from "../types";
+import type { Account, AccountKind, MenuItem, Project, SshConnection } from "../types";
 
 /** The accounts a project can use for one tool, with the current one checked. */
 export function accountChoices(project: Project, kind: AccountKind, withAdd = true): MenuItem[] {
@@ -32,11 +35,7 @@ export function accountChoices(project: Project, kind: AccountKind, withAdd = tr
   return items;
 }
 
-/** Gemini CLI, Cursor Agent, Grok and OpenCode, once they have an account. */
-function extraAgents(): Agent[] {
-  const { accounts } = useDesk.getState();
-  return EXTRA_AGENTS.filter((k) => accounts.some((a) => a.kind === k));
-}
+/** Gemini CLI, Cursor Agent, Grok, OpenCode and fx, once they have an account. */
 
 /** Running terminals, agents waiting for you, and whether any has new output, for one project. */
 function useProjectRuns(projectId: string) {
@@ -44,16 +43,19 @@ function useProjectRuns(projectId: string) {
   const waiting = useDesk((s) => s.tabs.filter((t) => t.projectId === projectId && t.type === "terminal" && t.attention).length);
   const busy = useDesk((s) => s.tabs.some((t) => t.projectId === projectId && t.type === "terminal" && t.busy && t.status === "running"));
   const activity = useDesk((s) => s.tabs.some((t) => t.projectId === projectId && t.type === "terminal" && t.activity));
-  return { running, waiting, busy, activity };
+  // Chats count too: a project is working if any of its agents is.
+  const chatWorking = useChats((s) => Object.values(s.chats).some((c) => c.projectId === projectId && chatBusy(c) === "running"));
+  return { running, waiting, busy: busy || chatWorking, activity };
 }
 
 function RunBadges({ projectId }: { projectId: string }) {
   const { running, waiting, busy, activity } = useProjectRuns(projectId);
   return <>
     {waiting > 0 && <span className="wait-count" title={`${waiting} agent${waiting > 1 ? "s" : ""} waiting for you`}>{waiting}</span>}
-    {running > 0 && waiting === 0 && (
-      <span className={"run-count" + (activity ? " has-activity" : "") + (busy ? " is-busy" : "")} title={`${running} running terminal${running > 1 ? "s" : ""}${busy ? ", an agent is working" : ""}`}>
-        {running}
+    {(running > 0 || busy) && waiting === 0 && (
+      <span className={"run-count" + (activity ? " has-activity" : "") + (busy ? " is-busy" : "")} title={busy ? "An agent is working" + (running ? `, ${running} running terminal${running > 1 ? "s" : ""}` : "") : `${running} running terminal${running > 1 ? "s" : ""}`}>
+        {busy && <DotLoader size={10} />}
+        {running > 0 && running}
       </span>
     )}
   </>;
@@ -67,9 +69,7 @@ function showChanges(projectId: string) {
 
 function worktreeMenu(project: Project): MenuItem[] {
   return [
-    { label: "New Claude Code tab", icon: <SquareTerminal size={14} />, onSelect: () => openTerminal(project.id, "claude") },
-    { label: "New Codex tab", icon: <SquareTerminal size={14} />, onSelect: () => openTerminal(project.id, "codex") },
-    { label: "New shell tab", icon: <SquareTerminal size={14} />, onSelect: () => openTerminal(project.id, "shell") },
+    ...startItems(project, false),
     { separator: true },
     { label: "Review changes", icon: <Eye size={14} />, onSelect: () => showChanges(project.id) },
     { label: `Merge into ${project.base ?? "its base branch"}…`, icon: <GitMerge size={14} />, disabled: !project.branch, onSelect: () => mergeWorktree(project) },
@@ -121,10 +121,7 @@ export function ProjectRow({ project, index }: { project: Project; index: number
 
   const menu = (at: { x: number; y: number } | Element) =>
     openMenu(at, [
-      { label: "New Claude Code tab", hint: "⌘D", icon: <SquareTerminal size={14} />, onSelect: () => openTerminal(project.id, "claude") },
-      { label: "New Codex tab", hint: "⌘E", icon: <SquareTerminal size={14} />, onSelect: () => openTerminal(project.id, "codex") },
-      { label: "New shell tab", hint: "⌘J", icon: <SquareTerminal size={14} />, onSelect: () => openTerminal(project.id, "shell") },
-      ...extraAgents().map((k) => ({ label: `New ${TOOL_LABEL[k]} tab`, icon: <ToolLogo tool={k} size={14} />, onSelect: () => openTerminal(project.id, k) })),
+      ...startItems(project, true),
       { label: "New worktree…", hint: "⌘⇧T", icon: <GitBranchPlus size={14} />, onSelect: () => useDesk.getState().setModal({ kind: "worktree", projectId: project.id }) },
       { separator: true },
       ...(["claude", "codex", ...extraAgents(), "github"] as AccountKind[]).flatMap((k): MenuItem[] =>
@@ -243,8 +240,8 @@ function accountMenu(account: Account): MenuItem[] {
 export function AccountRow({ account }: { account: Account }) {
   const identity = useDesk((s) => s.identities[account.id]);
   const usedBy = useDesk((s) => s.projects.filter((p) => projectAccount(s.accounts, p, account.kind).id === account.id).length);
-  // Cursor Agent and Grok don't expose who's signed in: say so instead of nagging.
-  const readable = account.kind !== "cursor" && account.kind !== "grok";
+  // Cursor Agent, Grok and fx don't expose who's signed in: say so instead of nagging.
+  const readable = account.kind !== "cursor" && account.kind !== "grok" && account.kind !== "fx";
   const signedIn = identity?.signedIn ?? false;
   const detail = identity?.email ?? identity?.org ?? (signedIn ? "Signed in" : readable ? "Not signed in" : `Signs in through ${TOOL_LABEL[account.kind]}`);
 
@@ -272,42 +269,6 @@ export function AccountRow({ account }: { account: Account }) {
         <Ellipsis size={14} />
       </button>
     </div>
-  );
-}
-
-export function Accounts() {
-  const accounts = useDesk((s) => s.accounts);
-  const layout = useDesk((s) => s.layout);
-  const setLayout = useDesk((s) => s.setLayout);
-  // Claude Code and Codex always; the others once they have an account.
-  const groups = ACCOUNT_KINDS.filter((k) => isChatTool(k) || accounts.some((a) => a.kind === k));
-  const openKey = (kind: AccountKind) => (kind === "claude" ? "claudeOpen" : kind === "codex" ? "codexOpen" : null);
-  const isOpen = (kind: AccountKind) => { const k = openKey(kind); return k ? layout[k] : true; };
-  return (
-    <section className="side-section accounts">
-      <header className="side-header">
-        <button className="section-toggle" aria-expanded={layout.accountsOpen} aria-controls="sidebar-accounts" onClick={() => setLayout({ accountsOpen: !layout.accountsOpen })}><ChevronDown size={13} className={layout.accountsOpen ? "" : "is-collapsed"} />Accounts<span className="section-count">{accounts.length}</span></button>
-        <button
-          className="icon-btn"
-          aria-label="Add account"
-          title="Add an account: Claude Code, Codex, Gemini CLI, Cursor Agent, Grok or OpenCode"
-          onClick={() => useDesk.getState().setModal({ kind: "addAccount", tool: "claude" })}
-        >
-          <Plus size={15} />
-        </button>
-      </header>
-      {layout.accountsOpen && <div className="side-scroll" id="sidebar-accounts">
-        {groups.map((kind) => {
-          const k = openKey(kind);
-          return (
-            <div key={kind} className="account-group">
-              <button className="group-toggle" aria-expanded={isOpen(kind)} onClick={() => k && setLayout({ [k]: !layout[k] })}><ChevronDown size={12} className={isOpen(kind) ? "" : "is-collapsed"} /><ToolLogo tool={kind} size={12} />{TOOL_LABEL[kind]}</button>
-              {isOpen(kind) && accounts.filter((a) => a.kind === kind).map((a) => <AccountRow key={a.id} account={a} />)}
-            </div>
-          );
-        })}
-      </div>}
-    </section>
   );
 }
 
@@ -378,32 +339,98 @@ export function ConnectionRow({ connection, from }: { connection: SshConnection;
   );
 }
 
-export function Connections() {
+/** The sidebar dock: SSH and Accounts as two buttons, each opening its list in a panel. */
+export function SideDock() {
   const connections = useDesk((s) => s.connections);
-  const open = useDesk((s) => s.layout.sshOpen);
-  const setLayout = useDesk((s) => s.setLayout);
-  const add = () => useDesk.getState().setModal({ kind: "ssh", id: null });
+  const accounts = useDesk((s) => s.accounts);
+  const live = useDesk((s) => s.tabs.some((t) => t.type === "terminal" && !!t.sshId && t.status === "running"));
+  const [open, setOpen] = useState<{ which: "ssh" | "accounts"; at: Element } | null>(null);
+  const close = useCallback(() => setOpen(null), []);
+  const toggle = (which: "ssh" | "accounts", at: Element) => setOpen((o) => (o?.which === which ? null : { which, at }));
+  const addSsh = () => { close(); useDesk.getState().setModal({ kind: "ssh", id: null }); };
+  const addAccount = () => { close(); useDesk.getState().setModal({ kind: "addAccount", tool: "claude" }); };
   return (
-    <section className="side-section connections">
-      <header className="side-header">
-        <button className="section-toggle" aria-expanded={open} aria-controls="sidebar-connections" onClick={() => setLayout({ sshOpen: !open })}>
-          <ChevronDown size={13} className={open ? "" : "is-collapsed"} />SSH<span className="section-count">{connections.length}</span>
-        </button>
-        <button className="icon-btn" aria-label="New connection" title="New SSH connection" onClick={add}>
-          <Plus size={15} />
-        </button>
-      </header>
-      {open && (
-        <div className="side-scroll" id="sidebar-connections">
+    <div className="side-dock">
+      <button className={"dock-btn" + (open?.which === "ssh" ? " is-open" : "")} aria-haspopup="dialog" aria-expanded={open?.which === "ssh"} title="SSH connections" onClick={(e) => toggle("ssh", e.currentTarget)}>
+        <span className="dock-icon"><Server size={14} />{live && <i className="dock-live" aria-label="Connected" />}</span><span className="dock-label">SSH</span>{connections.length > 0 && <span className="dock-count">{connections.length}</span>}
+      </button>
+      <button className={"dock-btn" + (open?.which === "accounts" ? " is-open" : "")} aria-haspopup="dialog" aria-expanded={open?.which === "accounts"} title="Accounts" onClick={(e) => toggle("accounts", e.currentTarget)}>
+        <span className="dock-icon"><KeyRound size={14} /></span><span className="dock-label">Accounts</span>{accounts.length > 0 && <span className="dock-count">{accounts.length}</span>}
+      </button>
+      {open?.which === "ssh" && (
+        <SidePanel anchor={open.at} title="SSH" onAdd={addSsh} addLabel="New SSH connection" onClose={close}>
           {connections.map((c) => <ConnectionRow key={c.id} connection={c} />)}
           {connections.length === 0 && (
-            <button className="side-empty connection-empty" onClick={add}>
+            <button className="side-empty connection-empty" onClick={addSsh}>
               <Server size={14} />
               <span><strong>Save an SSH connection</strong>Connect in one click, with the password filled in.</span>
             </button>
           )}
-        </div>
+        </SidePanel>
       )}
-    </section>
+      {open?.which === "accounts" && (
+        <SidePanel anchor={open.at} title="Accounts" onAdd={addAccount} addLabel="Add an account" onClose={close}>
+          <AccountGroups />
+        </SidePanel>
+      )}
+    </div>
   );
+}
+
+/** A panel that opens above a sidebar button, over everything else. */
+function SidePanel({ anchor, title, onAdd, addLabel, onClose, children }: { anchor: Element; title: string; onAdd(): void; addLabel: string; onClose(): void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+  useLayoutEffect(() => {
+    const dock = anchor.closest(".side-dock") ?? anchor;
+    const r = dock.getBoundingClientRect();
+    setPos({ left: Math.max(8, r.left), bottom: innerHeight - r.top + 6 });
+  }, [anchor]);
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      const t = e.target as Element;
+      // Menus opened from a row (its ⋯) sit outside the panel; they don't close it.
+      if (ref.current?.contains(t) || anchor.contains(t) || t.closest?.(".menu, .modal-backdrop, .modal")) return;
+      onClose();
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector(".menu")) onClose(); };
+    addEventListener("pointerdown", down, true);
+    addEventListener("keydown", key);
+    return () => { removeEventListener("pointerdown", down, true); removeEventListener("keydown", key); };
+  }, [anchor, onClose]);
+  // A row that opens a tab or a dialog closes the panel.
+  const modal = useDesk((s) => s.modal);
+  const tab = useDesk((s) => s.activeTabId);
+  const first = useRef({ modal, tab });
+  useEffect(() => { if (modal !== first.current.modal || tab !== first.current.tab) onClose(); }, [modal, tab, onClose]);
+  return createPortal(
+    <div ref={ref} className="side-panel" role="dialog" aria-label={title} style={pos ? { left: pos.left, bottom: pos.bottom } : { visibility: "hidden" }}>
+      <header className="side-panel-head">
+        <strong>{title}</strong>
+        <button className="icon-btn" aria-label={addLabel} title={addLabel} onClick={onAdd}><Plus size={15} /></button>
+      </header>
+      <div className="side-panel-body">{children}</div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Accounts by agent, each group folding on its own. */
+function AccountGroups() {
+  const accounts = useDesk((s) => s.accounts);
+  const layout = useDesk((s) => s.layout);
+  const setLayout = useDesk((s) => s.setLayout);
+  const groups = ACCOUNT_KINDS.filter((k) => isChatTool(k) || accounts.some((a) => a.kind === k));
+  const openKey = (kind: AccountKind) => (kind === "claude" ? "claudeOpen" : kind === "codex" ? "codexOpen" : null);
+  const closed = layout.closedAccounts ?? [];
+  const isOpen = (kind: AccountKind) => { const k = openKey(kind); return k ? layout[k] : !closed.includes(kind); };
+  const flip = (kind: AccountKind) => { const k = openKey(kind); if (k) setLayout({ [k]: !layout[k] }); else setLayout({ closedAccounts: closed.includes(kind) ? closed.filter((x) => x !== kind) : [...closed, kind] }); };
+  return <>
+    {groups.map((kind) => (
+      <div key={kind} className="account-group">
+        <button className="group-toggle" aria-expanded={isOpen(kind)} onClick={() => flip(kind)}><ChevronDown size={12} className={isOpen(kind) ? "" : "is-collapsed"} /><ToolLogo tool={kind} size={12} />{TOOL_LABEL[kind]}<span className="section-count">{accounts.filter((a) => a.kind === kind).length}</span></button>
+        {isOpen(kind) && accounts.filter((a) => a.kind === kind).map((a) => <AccountRow key={a.id} account={a} />)}
+      </div>
+    ))}
+  </>;
 }

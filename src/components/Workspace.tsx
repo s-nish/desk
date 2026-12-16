@@ -1,16 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeftRight, Columns2, Play, Rows2, Server, ChevronDown, FileText, History, Plus, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
+import { ArrowLeftRight, Columns2, Play, Rows2, Server, ChevronDown, FileText, History, MessageCircle, Plus, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import { TOOL_LABEL, projectAccount, tabAccount, useDesk, focusedTabId, type DropZone } from "../store";
 import { closeOtherTabs, closeTab, connectionLabel, flipSplit, markAttention, openConnection, openInSplit, openTerminal, refreshLimits, saveTab, startFresh, swapPanes, terminalSpec, splitWorkspace } from "../actions";
 import { isTerminalVisible, mountTerminal, setTerminalVisible, unmountTerminal } from "../terminals";
 import { focusEditor, keepEditorVersion, mountEditor, reloadEditor } from "../editors";
 import { useTabReorder } from "./useTabReorder";
 import { FileViewer, OpenDefaultButton, TableView } from "./FileViewer";
+import { readCodexTitle } from "../liveSessions";
 import { isBinaryPreview, onDiskChange, previewKind } from "../preview";
 import { Home } from "./Home";
 import { openMenu } from "./Menu";
 import { SandboxTabBar, SandboxTabButton, SandboxTerminalProgress, sandboxTabItems, useSandboxTerminalPicker } from "./Sandboxes";
 import { SandboxLogo } from "./SandboxLogo";
+import { ToolLogo } from "./ToolLogo";
+import { DotLoader } from "./DotLoader";
+import { ChatPane, LeadTabIcon, chatTabItems } from "./Chat";
+import { startItems } from "./newTabs";
+import { useChats } from "../chat";
+import { chatBusy } from "../feedCore";
 import type { Account, Agent, FileTab, MenuItem, Project, Tab, TerminalTab } from "../types";
 
 export function Workspace() {
@@ -24,7 +31,7 @@ export function Workspace() {
       <div className="stage">
         {project && <SandboxTerminalProgress projectId={project.id} />}
         <Panes />
-        {(!hasProjects || !showing) && <Home mode="terminal" />}
+        {(!hasProjects || !showing) && <Home />}
       </div>
     </main>
   );
@@ -32,19 +39,10 @@ export function Workspace() {
 
 // Tabs
 
+/** The "+" menu: chats, CLI tabs and a shell, then SSH connections and other accounts. */
 export function newTabMenu(project: Project): MenuItem[] {
-  const { accounts, identities } = useDesk.getState();
-  const items: MenuItem[] = (["claude", "codex"] as const).map((kind) => {
-    const a = projectAccount(accounts, project, kind);
-    return {
-      label: TOOL_LABEL[kind],
-      hint: a.name,
-      icon: <span className="dot" style={{ background: a.color }} />,
-      onSelect: () => openTerminal(project.id, kind),
-    };
-  });
-  items.push({ label: "Shell", hint: "⌘J", icon: <SquareTerminal size={14} />, onSelect: () => openTerminal(project.id, "shell") });
-  const { connections } = useDesk.getState();
+  const { accounts, identities, connections } = useDesk.getState();
+  const items: MenuItem[] = startItems(project);
   if (connections.length) {
     items.push({ separator: true });
     for (const c of connections) items.push({ label: c.name, hint: connectionLabel(c), icon: <Server size={14} />, onSelect: () => openConnection(c.id) });
@@ -54,7 +52,7 @@ export function newTabMenu(project: Project): MenuItem[] {
     items.push({ separator: true });
     for (const a of others) {
       items.push({
-        label: `${TOOL_LABEL[a.kind]} as ${a.name}`,
+        label: `${TOOL_LABEL[a.kind]} CLI tab as ${a.name}`,
         hint: identities[a.id]?.email ?? "",
         icon: <span className="dot" style={{ background: a.color }} />,
         onSelect: () => openTerminal(project.id, a.kind, { accountId: a.id }),
@@ -103,20 +101,38 @@ function TabBar({ project }: { project: Project }) {
         <SandboxTabButton projectId={project.id} picker={picker} />
         <button
           className="new-tab"
-          aria-label={`New Claude Code tab in ${project.name}`}
-          title={`New Claude Code tab in ${project.name} (⌘T)`}
-          onClick={() => openTerminal(project.id, "claude")}
+          aria-label={`New tab in ${project.name}`}
+          aria-haspopup="menu"
+          title={`New chat, CLI tab or shell in ${project.name}`}
+          onClick={(e) => { const at = e.currentTarget; openMenu(at, [...newTabMenu(project), { separator: true }, ...sandboxTabItems(at, project.id, picker)]); }}
         >
           <Plus size={14} />
           <span>{project.name}</span>
-        </button>
-        <button className="icon-btn" aria-label="More tab types" title="New tab with another tool or account" onClick={(e) => { const at = e.currentTarget; openMenu(at, [...newTabMenu(project), { separator: true }, ...sandboxTabItems(at, project.id, picker)]); }}>
-          <ChevronDown size={14} />
+          <ChevronDown size={12} />
         </button>
       </div>
       {picker.element}
     </div>
   );
+}
+
+/** The agent's own logo; a terminal for a plain shell, a server for SSH, a page for files. */
+function TabIcon({ tab, size = 13 }: { tab: Tab; size?: number }) {
+  if (tab.type === "chat") return <ChatTabIcon chatId={tab.id} size={size} />;
+  if (tab.type !== "terminal") return <FileText size={size} className="tab-icon" />;
+  if (tab.sshId) return <Server size={size} className="tab-icon" />;
+  if (tab.tool === "shell") return <SquareTerminal size={size} className="tab-icon" />;
+  return <span className="tab-icon tab-agent" role="img" aria-label={TOOL_LABEL[tab.tool]} style={{ display: "inline-flex" }}><ToolLogo tool={tab.tool} size={size} /></span>;
+}
+
+/** A chat's agent logo with a speech-bubble badge, so a chat reads apart from a CLI tab. */
+function ChatTabIcon({ chatId, size }: { chatId: string; size: number }) {
+  const chat = useChats((s) => s.chats[chatId]);
+  if (!chat) return <MessageCircle size={size} className="tab-icon" />;
+  return <span className="tab-icon tab-agent tab-chat-icon" role="img" aria-label={`${TOOL_LABEL[chat.tool]} chat`} style={{ display: "inline-flex" }}>
+    {chat.crew?.role === "lead" ? <LeadTabIcon leadId={chat.id} /> : <ToolLogo tool={chat.tool} size={size} />}
+    <span className="tab-kind-badge" aria-hidden="true"><MessageCircle size={7} strokeWidth={3} /></span>
+  </span>;
 }
 
 function TabButton({ tab, project, active, showProject, dragging, dropBefore, onDragPointerDown }: {
@@ -126,8 +142,10 @@ function TabButton({ tab, project, active, showProject, dragging, dropBefore, on
   const accounts = useDesk((s) => s.accounts);
   const connection = useDesk((s) => (tab.type === "terminal" && tab.sshId ? s.connections.find((c) => c.id === tab.sshId) : undefined));
   const sandbox = useDesk((s) => { const id = tab.type === "terminal" ? tab.sandboxId ?? tab.codeSandbox : undefined; return id ? s.sandboxes.find((x) => x.id === id) : undefined; });
+  const chat = useChats((s) => (tab.type === "chat" ? s.chats[tab.id] : undefined));
   const select = () => useDesk.getState().selectTab(tab.id);
-  let color = "transparent";
+  // Files take the theme accent, so the open one is marked like the rest.
+  let color = "var(--ui-accent, var(--accent))";
   let label: string;
   let sub = "";
   if (tab.type === "terminal") {
@@ -135,12 +153,21 @@ function TabButton({ tab, project, active, showProject, dragging, dropBefore, on
     color = account?.color ?? "var(--muted-2)";
     label = tab.sshId ? (connection?.name ?? "Deleted connection") : cleanTitle(tab.title) || TOOL_LABEL[tab.tool];
     sub = tab.sshId ? (tab.status === "running" ? "SSH" : "Closed") : account ? account.name : "";
+  } else if (tab.type === "chat") {
+    const account = chat ? accounts.find((a) => a.id === chat.accountId) : undefined;
+    color = account?.color ?? "var(--muted-2)";
+    label = chat && (chat.items.length || chat.saved || chat.crew) ? chat.title : "New chat";
+    sub = account?.name ?? "";
   } else {
     label = tab.title;
   }
   const where = showProject ? project.name : "";
-  const busy = tab.type === "terminal" && tab.busy && tab.status === "running";
-  const waiting = tab.type === "terminal" && !!tab.attention;
+  const chatState = chatBusy(chat);
+  const waiting = (tab.type === "terminal" && !!tab.attention) || chatState === "waiting";
+  // Waiting for you outranks working: it shows the dot, not the loader.
+  const busy = ((tab.type === "terminal" && tab.busy && tab.status === "running") || chatState === "running") && !waiting;
+  const unread = tab.type === "chat" ? !!chat?.unread && !active : tab.type === "terminal" && tab.activity && !active;
+  const hasAccount = (tab.type === "terminal" && !tab.sshId && tab.tool !== "shell") || (tab.type === "chat" && !!sub);
 
   return (
     <div
@@ -161,7 +188,7 @@ function TabButton({ tab, project, active, showProject, dragging, dropBefore, on
       }
       onContextMenu={(e) => {
         e.preventDefault();
-        openMenu({ x: e.clientX, y: e.clientY }, tabMenu(tab));
+        openMenu({ x: e.clientX, y: e.clientY }, tab.type === "chat" ? [...chatTabItems(tab.id), { separator: true }, ...tabMenu(tab)] : tabMenu(tab));
       }}
       style={{ "--acct": color } as React.CSSProperties}
       onMouseDown={(e) => {
@@ -181,13 +208,14 @@ function TabButton({ tab, project, active, showProject, dragging, dropBefore, on
           else if (e.key === "ArrowRight" && at < tabs.length - 1) moveTab(tab.id, tabs[at + 2]?.id ?? null);
         } else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(); }
       }}
-      title={(tab.type === "file" ? tab.path : sandbox ? `${TOOL_LABEL[tab.tool]} in ${sandbox.name} (${tab.remote?.branch ?? ""})` : tab.sshId ? `${connection?.command ?? "Deleted connection"}\nOpened in ${project.name}` : `${TOOL_LABEL[tab.tool]} in ${project.name}${sub ? `, as ${sub}` : ""}\n${tab.cwd}`) + (waiting ? `\n${(tab as TerminalTab).attention}` : busy ? "\nWorking…" : "") + "\nDrag to reorder, or onto the workspace to split"}
+      title={(tab.type === "file" ? tab.path : tab.type === "chat" ? `${chat ? TOOL_LABEL[chat.tool] : "Chat"} chat in ${project.name}${sub ? `, as ${sub}` : ""}` : sandbox ? `${TOOL_LABEL[tab.tool]} in ${sandbox.name} (${tab.remote?.branch ?? ""})` : tab.sshId ? `${connection?.command ?? "Deleted connection"}\nOpened in ${project.name}` : `${TOOL_LABEL[tab.tool]} in ${project.name}${sub ? `, as ${sub}` : ""}\n${tab.cwd}`) + (waiting ? `\n${tab.type === "terminal" ? tab.attention : "Needs you"}` : busy ? "\nWorking…" : "") + "\nDrag to reorder, or onto the workspace to split"}
     >
-      {busy ? <span className="tab-spinner" aria-label="Working" /> : sandbox ? <span className="tab-icon tab-sandbox" aria-label={`In ${sandbox.name}`}><SandboxLogo provider={sandbox.provider} size={13} /></span> : tab.type === "terminal" ? (tab.sshId ? <Server size={13} className="tab-icon" /> : <SquareTerminal size={13} className="tab-icon" />) : <FileText size={13} className="tab-icon" />}
+      <TabIcon tab={tab} />
+      {sandbox && <span className="tab-badge tab-sandbox" aria-label={`In ${sandbox.name}`}><SandboxLogo provider={sandbox.provider} size={11} /></span>}
       {where && <span className="tab-project">{where}</span>}
       <span className="tab-label">{label}</span>
-      {sub && <span className="tab-sub">{sub}</span>}
-      {waiting ? <span className="tab-waiting" aria-label={(tab as TerminalTab).attention ?? "Waiting"} /> : tab.type === "terminal" && tab.activity && !active && <span className="tab-activity" aria-label="New output" />}
+      {sub && <span className={"tab-sub" + (hasAccount ? " tab-account" : "")}>{sub}</span>}
+      {waiting ? <span className="tab-waiting" aria-label={tab.type === "terminal" ? tab.attention ?? "Waiting" : "Needs you"} /> : busy ? <span className="tab-busy" role="img" aria-label="Working"><DotLoader size={12} /></span> : unread && <span className="tab-activity" aria-label={tab.type === "chat" ? "Unread" : "New output"} />}
       <button
         className="tab-close"
         aria-label={`Close ${label}`}
@@ -263,7 +291,7 @@ function Panes() {
       const focused = visible && side === focus;
       return <div key={t.id} className={"workspace-pane" + (focused ? " is-focused" : "") + (side === "secondary" ? " is-second" : "")} style={{ display: visible ? "block" : "none", ...place(side) }} onPointerDownCapture={() => { if (!focused) useDesk.getState().focusPane(side); }} onFocusCapture={() => { if (!focused) useDesk.getState().focusPane(side); }}>
         {secondary && <PaneHead tab={t} side={side} focused={focused} row={row} />}
-        {t.type === "terminal" ? <TerminalPane tab={t} visible={visible} focused={focused} /> : <EditorPane tab={t} visible={visible} focused={focused} />}
+        {t.type === "terminal" ? <TerminalPane tab={t} visible={visible} focused={focused} /> : t.type === "chat" ? (visible ? <ChatPane chatId={t.id} focused={focused} /> : null) : <EditorPane tab={t} visible={visible} focused={focused} />}
       </div>;
     })}
     {secondary && <div className="pane-divider" style={row ? { left: `${ratio}%` } : { top: `${ratio}%` }} role="separator" tabIndex={0} aria-label="Resize split panes" aria-orientation={row ? "vertical" : "horizontal"} aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round(ratio)} title="Drag to resize. Double-click to make both panes the same size."
@@ -282,7 +310,8 @@ function PaneHead({ tab, side, focused, row }: { tab: Tab; side: "primary" | "se
   const project = useDesk((s) => s.projects.find((p) => p.id === tab.projectId));
   const connection = useDesk((s) => (tab.type === "terminal" && tab.sshId ? s.connections.find((c) => c.id === tab.sshId) : undefined));
   const title = tab.type === "terminal" ? (tab.sshId ? connection?.name : cleanTitle(tab.title)) || TOOL_LABEL[tab.tool] : tab.title;
-  const busy = tab.type === "terminal" && tab.busy && tab.status === "running";
+  const chat = useChats((s) => (tab.type === "chat" ? s.chats[tab.id] : undefined));
+  const busy = (tab.type === "terminal" && tab.busy && tab.status === "running") || chatBusy(chat) === "running";
   // Closing a pane keeps the other one on screen, full width.
   const close = () => {
     const s = useDesk.getState();
@@ -290,8 +319,9 @@ function PaneHead({ tab, side, focused, row }: { tab: Tab; side: "primary" | "se
     else useDesk.setState({ activeTabId: s.secondaryTabId, secondaryTabId: null, focusedPane: "primary" });
   };
   return <div className="split-pane-head">
-    {busy ? <span className="tab-spinner" /> : tab.type === "terminal" ? <SquareTerminal size={12} /> : <FileText size={12} />}
+    <TabIcon tab={tab} size={12} />
     <span className="split-pane-title">{title}</span>
+    {busy && <span className="tab-busy" role="img" aria-label="Working"><DotLoader size={11} /></span>}
     {project && <span className="split-pane-project">{project.name}</span>}
     {focused && <span className="split-pane-focus">Focused</span>}
     <span className="split-pane-actions">
@@ -310,7 +340,7 @@ function terminalHooks(tabId: string) {
       const t = useDesk.getState().tabs.find((x) => x.id === tabId);
       return t?.type === "terminal" && t.sshId ? "reconnect" : "restart";
     },
-    onTitle: (title: string) => patch({ title }),
+    onTitle: (title: string) => patch({ title: readCodexTitle(tabId, title) }),
     onStatus: (status: "running" | "exited", exitCode: number | null) => patch(status === "exited" ? { status, exitCode, busy: false } : { status, exitCode }),
     agent: () => {
       const t = useDesk.getState().tabs.find((x) => x.id === tabId);

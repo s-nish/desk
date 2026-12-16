@@ -18,7 +18,7 @@ export function mockDesktop() {
       if (cmd === 'state_load_main') return window.testMainState ?? JSON.parse(localStorage.getItem('test-state') || 'null');
       if (cmd === 'window_new') return 'w-new';
       if (cmd === 'window_labels') return window.testWindowLabels ?? [];
-      if (cmd === 'plugin:dialog|open') return ['/demo/studio'];
+      if (cmd === 'plugin:dialog|open') return window.testPick ?? ['/demo/studio'];
       if (cmd === 'accounts_detect') return JSON.parse(localStorage.getItem('test-detected') || '[]');
       if (cmd === 'account_usage') return [];
       if (cmd === 'tool_installed') return (args.bins || []).some((b) => ['claude', 'codex'].includes(b));
@@ -38,7 +38,10 @@ export function mockDesktop() {
       if (cmd === 'remote_serve') { if (args.on && !window.serveTries) { window.serveTries = 1; throw 'ENABLE https://login.tailscale.com/f/serve?node=x'; } return; }
       if (cmd === 'remote_pair') return 'code123';
       if (cmd === 'remote_qr') return '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
-      if (cmd === 'claude_limits_hook') return { settings: '/demo/Library/Application Support/Desk/limits/claude.settings.json', env: { DESK_LIMITS_FILE: '/demo/limits.json' } };
+      if (cmd === 'claude_live_session') return window.testLiveClaude?.[args.launch] ?? null;
+      if (cmd === 'codex_live_session') return window.testLiveCodex?.[args.prefix] ?? null;
+      if (cmd === 'codex_own_title') return !!window.testOwnTitle;
+      if (cmd === 'claude_tab_hook') return { settings: '/demo/Library/Application Support/Desk/limits/claude.settings.json', env: { DESK_LIMITS_FILE: '/demo/limits.json' } };
       if (cmd === 'pty_set_background') return;
       if (cmd === 'fs_list_dir') return [{ name: 'a.ts', path: '/demo/studio/a.ts', isDir: false, ignored: false }, { name: 'b.ts', path: '/demo/studio/b.ts', isDir: false, ignored: false }];
       if (cmd === 'fs_list_files') return ['a.ts', 'b.ts'];
@@ -71,6 +74,8 @@ export function mockDesktop() {
       if (cmd === 'pty_spawn') return window.testCalls.filter((c) => c.cmd === 'pty_spawn').length;
       if (cmd === 'fs_read') { if (!(args.path in files)) throw 'File not found'; return { content: files[args.path], mtime: 1 }; }
       if (cmd === 'fs_write') { files[args.path] = args.content; localStorage.setItem('test-files', JSON.stringify(files)); return 1; }
+      if (cmd === 'git_status' && args.root === '/demo/plain') throw 'not a git repository';
+      if (cmd === 'git_status' && args.root === '/demo/empty') return { root: args.root, branch: 'main', changes: [], upstream: null, ahead: 0, behind: 0, lastCommit: null };
       if (cmd === 'git_status') return { root: '/demo/studio', branch: 'main', changes: committed ? [] : [{ path: 'a.ts', originalPath: null, index: staged ? 'M' : ' ', worktree: staged ? ' ' : 'M' }] };
       if (cmd === 'git_diff') return 'diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n-old\n+new\n';
       if (cmd === 'git_stage') { staged = args.staged; return; }

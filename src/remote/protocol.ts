@@ -9,7 +9,7 @@ export type PhoneState = "waiting" | "working" | "done" | "idle";
 
 /** Where a session runs: this Mac, or a sandbox (its provider id, for the logo). */
 export interface PhoneWhere {
-  provider: "mac" | "docker" | "dockerCloud" | "boat" | "modal";
+  provider: "mac" | "docker" | "dockerCloud" | "boat" | "modal" | "vercel";
   label: string;
   /** In a sandbox: the agent runs there ("agent"), or here with the code there ("code"). */
   mode?: "agent" | "code";

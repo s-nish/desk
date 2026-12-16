@@ -75,7 +75,15 @@ impl ChatManager {
         // Arguments go through "$@", so nothing is quoted or parsed by the shell.
         let mut cmd = Command::new(&shell);
         // A folder to put first on PATH (desk-sandbox) goes on after rc files set PATH.
-        let prepend = opts.env.remove("DESK_PATH_PREPEND");
+        let mut prepend = opts.env.remove("DESK_PATH_PREPEND");
+        // The `desk` command (crews and such) is on every agent's PATH.
+        if let Some(cli) = crate::deskcli::bin() {
+            let cli = cli.to_string_lossy();
+            prepend = Some(match prepend {
+                Some(p) if !p.is_empty() => format!("{p}:{cli}"),
+                _ => cli.into_owned(),
+            });
+        }
         cmd.arg("-l").arg("-i").arg("-c").arg("[ -n \"${DESK_PATH_PREPEND:-}\" ] && PATH=\"$DESK_PATH_PREPEND:$PATH\" && export PATH; exec env \"$@\"").arg("desk");
         for key in &opts.unset {
             cmd.arg("-u").arg(key);
@@ -95,16 +103,15 @@ impl ChatManager {
         if let Some(dir) = &prepend {
             cmd.env("DESK_PATH_PREPEND", dir);
         }
+        for (key, value) in crate::deskcli::env() {
+            cmd.env(key, value);
+        }
         for (key, value) in &secrets {
             cmd.env(key, value);
         }
         cmd.stdin(if opts.stdin { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            // Its own process group, so stopping it also stops the tools it started.
-            cmd.process_group(0);
-        }
+        crate::pty::own_session(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| format!("couldn't start {shell}: {e}"))?;
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let stdout = child.stdout.take().ok_or("no stdout")?;
@@ -267,6 +274,45 @@ pub fn history(tool: &str, dir: Option<String>, cwd: &str, id: &str) -> Value {
     json!({ "records": records, "truncated": truncated })
 }
 
+/// How full a conversation's context window is, from the end of its session file:
+/// Codex's last `token_count` event, or Claude Code's last assistant message usage.
+/// `{ used, window }`; `window` is 0 when the file doesn't say (Claude Code).
+pub fn context(tool: &str, dir: Option<String>, cwd: &str, id: &str) -> Value {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Value::Null;
+    }
+    let path = if tool == "claude" { claude_file(&dir, cwd, id) } else { codex_file(&dir, id) };
+    let Some((lines, _)) = path.as_deref().and_then(tail_lines) else { return Value::Null };
+    for line in lines.iter().rev() {
+        if tool == "claude" {
+            if !line.contains("\"type\":\"assistant\"") || line.contains("\"isSidechain\":true") || !line.contains("\"usage\"") {
+                continue;
+            }
+            let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+            let u = &record["message"]["usage"];
+            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            let used = n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens") + n("output_tokens");
+            if used == 0 {
+                continue;
+            }
+            return json!({ "used": used, "window": 0, "model": record["message"]["model"] });
+        } else {
+            if !line.contains("\"token_count\"") || !line.contains("\"last_token_usage\"") {
+                continue;
+            }
+            let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+            let info = &record["payload"]["info"];
+            let used = info["last_token_usage"]["total_tokens"].as_u64().unwrap_or(0);
+            let window = info["model_context_window"].as_u64().unwrap_or(0);
+            if used == 0 {
+                continue;
+            }
+            return json!({ "used": used, "window": window });
+        }
+    }
+    Value::Null
+}
+
 /// Models Codex offers in its picker, from the catalog it caches in the account
 /// folder. Read only; empty when Codex hasn't fetched one yet.
 pub fn codex_models(dir: Option<String>) -> Value {
@@ -347,6 +393,32 @@ pub fn read_image(path: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only means something when the tests run in a terminal, as Desk does under
+    /// `npm run dev:app`: `script -q /dev/null cargo test --lib starts_from_a_terminal`.
+    #[test]
+    fn starts_from_a_terminal() {
+        let manager = Arc::new(ChatManager::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let opts = ChatOpts {
+            cwd: "/".into(),
+            args: vec!["echo".into(), "{\"started\":true}".into()],
+            env: HashMap::new(),
+            unset: vec![],
+            stdin: true,
+        };
+        let id = manager.spawn(opts, move |line| drop(tx.lock().unwrap().send(line))).unwrap();
+        let first = rx.recv_timeout(std::time::Duration::from_secs(15));
+        if first.is_err() {
+            // SIGKILL: a suspended shell wouldn't act on SIGTERM.
+            let pid = manager.running.lock().unwrap().get(&id).map(|r| r.child.id() as i32);
+            if let Some(pid) = pid {
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
+        }
+        assert_eq!(first.as_deref(), Ok("{\"started\":true}"));
+    }
 
     #[test]
     fn shortens_long_text_on_a_char_boundary() {

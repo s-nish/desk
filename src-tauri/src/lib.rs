@@ -3,9 +3,11 @@ mod files;
 mod gh;
 mod git;
 mod limits;
+mod live;
 mod bridge;
 mod browser;
 mod chat;
+mod deskcli;
 mod pty;
 mod search;
 mod sessions;
@@ -141,6 +143,11 @@ async fn attachment_image(path: String) -> Result<Value, String> {
 #[tauri::command]
 async fn chat_history(tool: String, dir: Option<String>, cwd: String, id: String) -> Value {
     tauri::async_runtime::spawn_blocking(move || chat::history(&tool, dir, &cwd, &id)).await.unwrap_or(Value::Null)
+}
+
+#[tauri::command]
+async fn chat_context(tool: String, dir: Option<String>, cwd: String, id: String) -> Value {
+    tauri::async_runtime::spawn_blocking(move || chat::context(&tool, dir, &cwd, &id)).await.unwrap_or(Value::Null)
 }
 
 #[tauri::command]
@@ -363,25 +370,29 @@ async fn git_worktree_add(root: String, branch: String, base: String) -> Result<
         .map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn git_branch_stat(root: String, base: String) -> Result<(u32, u32, u32), String> {
+    tauri::async_runtime::spawn_blocking(move || git::branch_stat(&root, &base)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
 async fn git_commits_since(root: String, base: String) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || git::commits_since(&root, &base)).await.map_err(|e| e.to_string())?
 }
 // Async so they run off the main thread, which creating the webview needs.
 #[tauri::command]
-async fn browser_open(app: AppHandle, webview: tauri::Webview, url: String, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
-    browser::open(&app, webview.label(), &url, x, y, width, height)
+async fn browser_open(app: AppHandle, webview: tauri::Webview, url: String, x: f64, y: f64, width: f64, height: f64, slot: Option<String>) -> Result<(), String> {
+    browser::open(&app, webview.label(), browser::Slot::from(slot.as_deref())?, &url, x, y, width, height)
 }
 #[tauri::command]
-async fn browser_bounds(app: AppHandle, webview: tauri::Webview, x: f64, y: f64, width: f64, height: f64, visible: bool) -> Result<(), String> {
-    browser::bounds(&app, webview.label(), x, y, width, height, visible)
+async fn browser_bounds(app: AppHandle, webview: tauri::Webview, x: f64, y: f64, width: f64, height: f64, visible: bool, slot: Option<String>) -> Result<(), String> {
+    browser::bounds(&app, webview.label(), browser::Slot::from(slot.as_deref())?, x, y, width, height, visible)
 }
 #[tauri::command]
-async fn browser_command(app: AppHandle, webview: tauri::Webview, action: String) -> Result<(), String> {
-    browser::command(&app, webview.label(), &action)
+async fn browser_command(app: AppHandle, webview: tauri::Webview, action: String, slot: Option<String>) -> Result<(), String> {
+    browser::command(&app, webview.label(), browser::Slot::from(slot.as_deref())?, &action)
 }
 #[tauri::command]
-async fn browser_close(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
-    browser::close(&app, webview.label())
+async fn browser_close(app: AppHandle, webview: tauri::Webview, slot: Option<String>) -> Result<(), String> {
+    browser::close(&app, webview.label(), browser::Slot::from(slot.as_deref())?)
 }
 #[tauri::command]
 async fn gh_run(cwd: String, args: Vec<String>, config: Option<String>) -> Result<String, String> {
@@ -454,8 +465,23 @@ async fn usage_refresh(claude: Vec<Option<String>>, codex: Vec<Option<String>>) 
     .unwrap_or_default()
 }
 #[tauri::command]
-fn claude_limits_hook(dir: Option<String>, cwd: String) -> Result<limits::ClaudeHook, String> {
-    limits::claude_hook(dir, &cwd)
+fn claude_tab_hook(dir: Option<String>, cwd: String, limits: bool, launch: String) -> Result<limits::ClaudeHook, String> {
+    limits::claude_hook(dir, &cwd, limits, &launch)
+}
+/// The conversation Claude Code is in, for the tab start called `launch`.
+#[tauri::command]
+fn claude_live_session(launch: String) -> Option<String> {
+    live::claude_id(&launch)
+}
+/// The Codex conversation whose id starts with `prefix`, once it's saved.
+#[tauri::command]
+async fn codex_live_session(dir: Option<String>, prefix: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || live::codex_id(dir, &prefix)).await.unwrap_or_default()
+}
+/// Whether Codex's terminal title is set by the user, so Desk shouldn't set it.
+#[tauri::command]
+fn codex_own_title(dir: Option<String>, cwd: String) -> bool {
+    live::codex_own_title(dir, &cwd)
 }
 
 /// Dock badge with the number of agents waiting, and one bounce for a new one.
@@ -745,6 +771,21 @@ fn notch_resize(app: AppHandle, width: f64, height: f64) {
 }
 
 #[tauri::command]
+fn desk_cli_reply(id: String, text: String) -> Result<(), String> {
+    deskcli::reply(&id, &text)
+}
+
+#[tauri::command]
+fn desk_cli_crew_file(lead: String, name: String, text: String) -> Result<String, String> {
+    deskcli::crew_file(&lead, &name, &text)
+}
+
+#[tauri::command]
+fn desk_cli_env() -> std::collections::HashMap<String, String> {
+    deskcli::env().into_iter().collect()
+}
+
+#[tauri::command]
 fn notch_focus(app: AppHandle, focus: bool) {
     notch::focus(&app, focus);
 }
@@ -783,6 +824,10 @@ pub fn run() {
             if let Err(e) = tray::create(app.handle()) {
                 eprintln!("Couldn't add the menu bar icon: {e}");
             }
+            // And the `desk` command.
+            if let Err(e) = deskcli::start(app.handle()) {
+                eprintln!("Couldn't set up the desk command: {e}");
+            }
             // So is the notch.
             if let Err(e) = notch::create(app.handle()) {
                 eprintln!("Couldn't add the notch: {e}");
@@ -800,15 +845,23 @@ pub fn run() {
             pty_kill,
             pty_set_background,
             chat_spawn,
+            desk_cli_reply,
+            desk_cli_crew_file,
+            desk_cli_env,
+            git_branch_stat,
             chat_write,
             chat_kill,
             chat_history,
+            chat_context,
             attachment_save,
             attachment_image,
             codex_models,
             usage_limits,
             usage_refresh,
-            claude_limits_hook,
+            claude_tab_hook,
+            claude_live_session,
+            codex_live_session,
+            codex_own_title,
             accounts_detect,
             account_inspect,
             account_create,

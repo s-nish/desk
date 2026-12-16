@@ -24,12 +24,9 @@ export function previewNotch() {
 export function onScreen(): string | null {
   if (typeof document === "undefined" || !document.hasFocus()) return null;
   const desk = useDesk.getState();
-  if (desk.preferences.uiMode === "chat") {
-    const { activeId, termId } = useChats.getState();
-    return termId ? `t:${termId}` : activeId ? `c:${activeId}` : null;
-  }
   const tab = focusedTabId(desk);
-  return tab ? `t:${tab}` : null;
+  if (!tab) return null;
+  return desk.tabs.some((t) => t.id === tab && t.type === "chat") ? `c:${tab}` : `t:${tab}`;
 }
 
 export function notchPayload(now = Date.now()): NotchPayload {

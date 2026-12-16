@@ -101,10 +101,7 @@ pub fn run(opts: RunOpts) -> Result<RunOutput, String> {
     cmd.current_dir(dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")));
     cmd.env("NO_COLOR", "1").env("TERM", "dumb");
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
+    crate::pty::own_session(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("couldn't start {shell}: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let writer = std::thread::spawn(move || {

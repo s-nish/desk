@@ -45,9 +45,8 @@ function Palette() {
       { id: "git", label: "Review Git changes", group: "Source control", run: () => s.setLayout({ filesOpen: true, panel: "git" }) },
       { id: "worktree", label: "New worktree…", group: "Source control", shortcut: "⌘⇧T", run: () => { const project = activeProject(); if (project) s.setModal({ kind: "worktree", projectId: project.id }); } },
       { id: "sessions", label: "Search past conversations", group: "Terminal", run: () => searchConversations() },
-      { id: "ui-mode", label: useDesk.getState().preferences.uiMode === "chat" ? "Switch to terminal view" : "Switch to chat view", group: "View", run: () => s.setPreferences({ uiMode: useDesk.getState().preferences.uiMode === "chat" ? "terminal" : "chat" }) },
       ...([...(["claude", "codex"] as const), ...EXTRA_AGENTS.filter((k) => useDesk.getState().accounts.some((a) => a.kind === k)), "shell" as const] as TabTool[]).map((tool) => ({ id: `new-${tool}`, label: `New ${TOOL_LABEL[tool]} session`, group: "Terminal", shortcut: ({ claude: "⌘D", codex: "⌘E", shell: "⌘J" } as Partial<Record<TabTool, string>>)[tool], run: () => { const project = activeProject(); if (project) openTerminal(project.id, tool); } })),
-      { id: "add-account", label: "Add account (Claude Code, Codex, Gemini, Cursor, Grok, OpenCode)…", group: "Accounts", run: () => useDesk.getState().setModal({ kind: "addAccount", tool: "claude" }) },
+      { id: "add-account", label: "Add account (Claude Code, Codex, Gemini, Cursor, Grok, OpenCode, fx)…", group: "Accounts", run: () => useDesk.getState().setModal({ kind: "addAccount", tool: "claude" }) },
       { id: "usage", label: "Show usage limits", group: "Accounts", run: () => useDesk.getState().setModal({ kind: "settings", section: "usage" }) },
     );
     if (focusedId) items.push(

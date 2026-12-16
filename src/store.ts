@@ -16,17 +16,17 @@ const LEGACY_COLORS: Record<string, string> = {
   "#62a8ee": "#60a5fa",
 };
 
-export const TOOL_LABEL: Record<TabTool | "github", string> = { github: "GitHub", claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", cursor: "Cursor Agent", grok: "Grok", opencode: "OpenCode", shell: "Shell" };
+export const TOOL_LABEL: Record<TabTool | "github", string> = { github: "GitHub", claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", cursor: "Cursor Agent", grok: "Grok", opencode: "OpenCode", fx: "fx", shell: "Shell" };
 /** Short names for tight spots (pills, chips). */
-export const TOOL_SHORT: Record<AccountKind, string> = { github: "GitHub", claude: "Claude", codex: "Codex", gemini: "Gemini", cursor: "Cursor", grok: "Grok", opencode: "OpenCode" };
-export const AGENTS: Agent[] = ["claude", "codex", "gemini", "cursor", "grok", "opencode"];
+export const TOOL_SHORT: Record<AccountKind, string> = { github: "GitHub", claude: "Claude", codex: "Codex", gemini: "Gemini", cursor: "Cursor", grok: "Grok", opencode: "OpenCode", fx: "fx" };
+export const AGENTS: Agent[] = ["claude", "codex", "gemini", "cursor", "grok", "opencode", "fx"];
 /** Agents beyond Claude Code and Codex. They chat over ACP; no usage limits. */
-export const EXTRA_AGENTS: Agent[] = ["gemini", "cursor", "grok", "opencode"];
+export const EXTRA_AGENTS: Agent[] = ["gemini", "cursor", "grok", "opencode", "fx"];
 /** Every kind of account, agents first. */
 export const ACCOUNT_KINDS: AccountKind[] = [...AGENTS, "github"];
 /** The variable that points each CLI at an account's folder. Cursor Agent and Grok
  *  have no documented one, so Desk gives them a single (default) account. */
-export const ENV_VAR: Record<AccountKind, string | null> = { github: "GH_CONFIG_DIR", claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME", gemini: "GEMINI_CLI_HOME", cursor: null, grok: null, opencode: null };
+export const ENV_VAR: Record<AccountKind, string | null> = { github: "GH_CONFIG_DIR", claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME", gemini: "GEMINI_CLI_HOME", cursor: null, grok: null, opencode: null, fx: null };
 import type { McpServer } from "./mcp";
 
 export const isChatTool = (kind: AccountKind | TabTool): kind is Tool => kind === "claude" || kind === "codex";
@@ -38,7 +38,7 @@ export interface Preferences {
   theme: ThemeId | "system";
   /** Names you gave conversations in Desk, by `<tool>:<id>`. The CLIs keep their own. */
   sessionTitles?: Record<string, string>;
-  /** Chats with Gemini CLI, Cursor Agent, Grok and OpenCode, newest first. Their CLIs
+  /** Chats with Gemini CLI, Cursor Agent, Grok, OpenCode and fx, newest first. Their CLIs
    *  keep the conversations; Desk keeps this list so the sidebar can show them. */
   acpSessions?: AcpSessionEntry[];
   /** Bumped when the default look changes; drives one-time theme migration. */
@@ -75,6 +75,7 @@ export interface Preferences {
   /** macOS notifications when an agent finishes or asks something while Desk is in the background. */
   systemNotifications: boolean;
   /** Claude Code and Codex in terminal tabs, or drawn as a chat. Both run the same CLIs. */
+  /** No longer used: chats, CLI tabs and files share one tab strip. Kept so old saves load. */
   uiMode: "terminal" | "chat";
   /** Highlight color for toggles, selection and focus; "neutral" follows the theme. */
   accentColor: "neutral" | "sand" | "sage" | "sky" | "rose" | "amber" | "coral";
@@ -84,6 +85,8 @@ export interface Preferences {
   chatToolsOpen: boolean;
   /** New chats start in their own Git worktree, made when the first message is sent. */
   chatWorktree: boolean;
+  /** The permission you last picked for Claude Code and Codex chats; new and reopened chats start with it. */
+  chatModes?: { claude?: string; codex?: string };
   /** Accounts you removed. Desk finds them on disk again at every launch, so it
    *  remembers not to add them back. Adding the account again clears it. */
   removedAccounts?: string[];
@@ -139,6 +142,8 @@ export type Modal =
   | { kind: "ssh"; id: string | null; from?: "settings" }
   | { kind: "diff"; root: string; path: string; staged: boolean }
   | { kind: "worktree"; projectId: string }
+  | { kind: "crew"; projectId?: string }
+  | { kind: "crewIcon"; leadId: string }
   | { kind: "createPr"; root: string; projectId: string; branch: string; base: string }
   | { kind: "addAccount"; tool: AccountKind }
   | { kind: "signin"; accountId: string }
@@ -158,7 +163,9 @@ export type Modal =
       confirm: string;
       danger?: boolean;
       alt?: string;
-      onConfirm: () => void;
+      /** An extra choice, off until ticked; onConfirm gets whether it was. */
+      check?: { label: string; hint?: string };
+      onConfirm: (checked?: boolean) => void;
       onAlt?: () => void;
     };
 
@@ -297,17 +304,6 @@ export function mergeAccounts(accounts: Account[], detected: DetectedAccount[], 
   return { accounts: out, identities };
 }
 
-/** The chat view shows terminal tabs (SSH included) in its own tab strip; chat.ts sets this. */
-export const chatView: { showTerminal: ((tabId: string) => void) | null } = { showTerminal: null };
-
-/** Makes an opened or picked tab visible: a terminal joins the chat view's tabs; anything
- * else (a file) is only shown in the terminal view, so that view comes back. */
-function showTabs(tab: Tab | undefined) {
-  const s = useDesk.getState();
-  if (s.preferences.uiMode !== "chat" || !tab) return;
-  if (tab.type === "terminal" && chatView.showTerminal) chatView.showTerminal(tab.id);
-  else s.setPreferences({ uiMode: "terminal" });
-}
 
 export const useDesk = create<DeskState>((set, get) => ({
   loaded: false,
@@ -338,9 +334,9 @@ export const useDesk = create<DeskState>((set, get) => ({
     const activeProjectId = projects.some((p) => p.id === saved?.activeProjectId)
       ? saved!.activeProjectId!
       : (projects[0]?.id ?? null);
-    const tabs = (saved?.tabs ?? []).filter((t) => projects.some((p) => p.id === t.projectId)).map((t): Tab => t.type === "terminal"
+    const tabs = (saved?.tabs ?? []).filter((t) => t.type !== "chat" && projects.some((p) => p.id === t.projectId)).map((t): Tab => t.type === "terminal"
       ? { ...t, status: "exited", activity: false, restored: true, busy: false, attention: null }
-      : { ...t, ready: false, error: null });
+      : t.type === "file" ? { ...t, ready: false, error: null } : t);
     const activeTabId = tabs.some((t) => t.id === saved?.activeTabId) ? saved!.activeTabId! : tabs[0]?.id ?? null;
     const secondaryTabId = tabs.some((t) => t.id === saved?.secondaryTabId && t.id !== activeTabId) ? saved!.secondaryTabId! : null;
     set({
@@ -478,7 +474,6 @@ export const useDesk = create<DeskState>((set, get) => ({
   },
 
   addTab(tab) {
-    showTabs(tab);
     set((s) => {
       // Keep each project's tabs next to each other in the shared tab bar.
       const tabs = [...s.tabs];
@@ -525,7 +520,6 @@ export const useDesk = create<DeskState>((set, get) => ({
   },
 
   selectTab(tabId) {
-    showTabs(get().tabs.find((t) => t.id === tabId));
     set((s) => {
       const tab = s.tabs.find((t) => t.id === tabId);
       if (!tab) return {};
@@ -642,7 +636,9 @@ export function sessionEnv(accounts: Account[], project: Project | undefined, ov
 }
 
 export function persistedSlice(s: DeskState): Persisted & { version: number } {
-  return { version: 4, tabs: s.tabs, activeTabId: s.activeTabId, secondaryTabId: s.secondaryTabId, focusedPane: s.focusedPane, accounts: s.accounts, sandboxes: s.sandboxes, connections: s.connections, projects: s.projects, activeProjectId: s.activeProjectId, layout: s.layout, preferences: s.preferences };
+  // Chats aren't kept across restarts (their sessions are, in the sidebar), so neither are their tabs.
+  const chatTab = (id: string | null) => !!id && s.tabs.some((t) => t.id === id && t.type === "chat");
+  return { version: 4, tabs: s.tabs.filter((t) => t.type !== "chat"), activeTabId: chatTab(s.activeTabId) ? null : s.activeTabId, secondaryTabId: chatTab(s.secondaryTabId) ? null : s.secondaryTabId, focusedPane: s.focusedPane, accounts: s.accounts, sandboxes: s.sandboxes, connections: s.connections, projects: s.projects, activeProjectId: s.activeProjectId, layout: s.layout, preferences: s.preferences };
 }
 
 export function shortPath(path: string, home: string | null) {

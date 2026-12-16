@@ -28,6 +28,14 @@ function ModalMark({ size }: { size: number }) {
   );
 }
 
+function VercelMark({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+      <path d="M12 2.5 23 21.5H1z" />
+    </svg>
+  );
+}
+
 export function SandboxLogo({ provider, size = 14 }: { provider: ProviderId | "mac"; size?: number }) {
   switch (provider) {
     case "mac": return <Laptop size={size} />;
@@ -40,5 +48,6 @@ export function SandboxLogo({ provider, size = 14 }: { provider: ProviderId | "m
     );
     case "boat": return <Sailboat size={size} color="#4fb3ff" />;
     case "modal": return <ModalMark size={size} />;
+    case "vercel": return <VercelMark size={size} />;
   }
 }

@@ -1,5 +1,5 @@
 // Agent Client Protocol (https://agentclientprotocol.com): JSON-RPC over stdio.
-// Gemini CLI, Cursor Agent, Grok and OpenCode all speak it, so one client gives
+// Gemini CLI, Cursor Agent, Grok, OpenCode and fx all speak it, so one client gives
 // each of them a chat: streamed replies, tool calls, approvals, modes and models,
 // and past conversations replayed with `session/load`.
 //
@@ -10,7 +10,7 @@ import { ipc } from "./ipc";
 import type { Agent } from "./types";
 
 export type AcpAgent = Exclude<Agent, "claude" | "codex">;
-export const ACP_AGENTS: AcpAgent[] = ["gemini", "cursor", "grok", "opencode"];
+export const ACP_AGENTS: AcpAgent[] = ["gemini", "cursor", "grok", "opencode", "fx"];
 export const isAcpAgent = (tool: string): tool is AcpAgent => (ACP_AGENTS as string[]).includes(tool);
 
 /** Cursor's CLI is `cursor-agent`; newer installs also call it `agent`. */
@@ -22,7 +22,17 @@ export const ACP_COMMAND: Record<AcpAgent, string[]> = {
   cursor: ["sh", "-c", CURSOR_ACP],
   grok: ["grok", "agent", "stdio"],
   opencode: ["opencode", "acp"],
+  fx: ["fx", "acp"],
 };
+
+/** fx saves a mode changed over ACP as its default in ~/.fx/settings.json, so a chat's
+ *  mode goes in as a launch flag instead, which fx keeps to this process. */
+export const FX_MODES = ["ask", "auto", "full-access"];
+
+/** The command for one chat: fx gets its permission mode on the command line. */
+export function acpCommand(tool: AcpAgent, mode?: string): string[] {
+  return tool === "fx" && mode && FX_MODES.includes(mode) ? [...ACP_COMMAND.fx, "--permission-mode", mode] : ACP_COMMAND[tool];
+}
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -137,7 +147,7 @@ export function foldUpdate<T extends { id: string; kind: string }>(items: T[], u
   switch (update?.sessionUpdate) {
     case "user_message_chunk": {
       if (!fold.replay) return items;
-      const text = contentText(update.content);
+      const text = stripDeskTags(contentText(update.content));
       if (fold.last !== "user") { fold.n++; fold.segment = 0; }
       fold.last = "user";
       const id = `u:${fold.turn}:${fold.n}`;
@@ -298,8 +308,11 @@ export function startError(tool: AcpAgent, label: string, error: unknown): strin
   const e = error as { message?: string; code?: number };
   const message = String(e?.message ?? error).trim();
   if (e?.code === -32000 || /auth|sign.?in|log.?in|credential|api key/i.test(message)) {
-    const how = tool === "cursor" ? "cursor-agent login" : tool === "opencode" ? "opencode auth login" : tool === "grok" ? "grok login" : "gemini";
+    const how = tool === "cursor" ? "cursor-agent login" : tool === "opencode" ? "opencode auth login" : tool === "fx" ? "fx` and then `/login" : tool === "grok" ? "grok login" : "gemini";
     return `${label} couldn't start: ${message}\n\nSign in by running \`${how}\` in a terminal tab, then send again.`;
   }
   return `${label} couldn't start: ${message}`;
 }
+
+/** Instructions Desk put at the top of a first prompt (`<desk>…</desk>`, `<desk-sandbox>…</desk-sandbox>`), hidden when it's replayed. */
+export const stripDeskTags = (text: string) => text.replace(/^(?:\s*<(desk|desk-sandbox)>[\s\S]*?<\/\1>\s*)+/, "");

@@ -203,7 +203,7 @@ fn own_status_line(dir: &Option<String>, cwd: &str) -> Option<Value> {
     })
 }
 
-fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
+pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
     if fs::read_to_string(path).ok().as_deref() == Some(content) {
         return Ok(());
     }
@@ -212,10 +212,17 @@ fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-/// Sets up the status line wrapper for a Claude tab about to start in `cwd`.
-pub fn claude_hook(dir: Option<String>, cwd: &str) -> Result<ClaudeHook, String> {
+/// The settings for a Claude tab about to start in `cwd`: the hook that reports its
+/// conversation (see live.rs) and, with `limits` on, the status line wrapper.
+pub fn claude_hook(dir: Option<String>, cwd: &str, limits: bool, launch: &str) -> Result<ClaudeHook, String> {
+    let (hooks, mut env) = crate::live::claude_hooks(launch)?;
     let base = limits_dir();
     fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    if !limits {
+        let settings = base.join("hooks.settings.json");
+        write_if_changed(&settings, &serde_json::to_string_pretty(&json!({ "hooks": hooks })).unwrap_or_default())?;
+        return Ok(ClaudeHook { settings: settings.to_string_lossy().into_owned(), env });
+    }
     let wrapper = base.join("statusline.sh");
     write_if_changed(&wrapper, WRAPPER)?;
 
@@ -233,9 +240,8 @@ pub fn claude_hook(dir: Option<String>, cwd: &str) -> Result<ClaudeHook, String>
 
     let key = claude_project_key(&claude_dir(&dir).to_string_lossy());
     let settings = base.join(format!("claude{key}.settings.json"));
-    write_if_changed(&settings, &serde_json::to_string_pretty(&json!({ "statusLine": status_line })).unwrap_or_default())?;
+    write_if_changed(&settings, &serde_json::to_string_pretty(&json!({ "statusLine": status_line, "hooks": hooks })).unwrap_or_default())?;
 
-    let mut env = std::collections::HashMap::new();
     env.insert("DESK_LIMITS_FILE".to_string(), claude_file(&dir).to_string_lossy().into_owned());
     if let Some(command) = own_command {
         env.insert("DESK_STATUSLINE".to_string(), command);

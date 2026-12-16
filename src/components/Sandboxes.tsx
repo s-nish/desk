@@ -4,7 +4,7 @@
 // here is ever required: "This Mac" is always first and needs no account.
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Container, Copy, Download, ExternalLink, GitBranch, Globe, Network, LoaderCircle, MoreHorizontal, Play, Plus, RefreshCw, Settings2, Square, SquareTerminal, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, ExternalLink, GitBranch, Globe, Network, LoaderCircle, MoreHorizontal, Play, Plus, RefreshCw, Settings2, Square, SquareTerminal, Trash2, X } from "lucide-react";
 import { TOOL_LABEL, uid, useDesk, type SandboxStartup } from "../store";
 import { restartAgent, updateItems } from "../chat";
 import { useChats, type Chat } from "../chat";
@@ -194,6 +194,15 @@ export function useSandboxTerminalPicker() {
  * The tab bar's sandbox button: Claude Code in a sandbox, in one click and a pick
  * from the radial (every provider, and this project's sandboxes). ⌥-click for Codex.
  */
+/** A cloud with a prompt inside: an agent running somewhere else. Drawn in Lucide's style. */
+function SandboxCloud({ size = 15 }: { size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M6.5 20h11a4.5 4.5 0 0 0 .6-8.96A6.5 6.5 0 0 0 5.6 11.1 4.5 4.5 0 0 0 6.5 20Z" />
+    <path d="m8.5 13 2 2-2 2" />
+    <path d="M12.5 17h3" />
+  </svg>;
+}
+
 export function SandboxTabButton({ projectId, picker }: { projectId: string; picker: ReturnType<typeof useSandboxTerminalPicker> }) {
   const root = useDesk((s) => { const p = s.projects.find((x) => x.id === projectId); return p ? (p.worktreeOf ?? p.id) : projectId; });
   const sandboxes = useDesk((s) => s.sandboxes);
@@ -201,8 +210,8 @@ export function SandboxTabButton({ projectId, picker }: { projectId: string; pic
   const running = sandboxes.filter((x) => x.projectId === root && states[x.id] === "running").length;
   const busy = useSandboxes((s) => Object.entries(s.progress).some(([k, v]) => v && (k.startsWith("term:|") || k.startsWith("new:|")) && k.split("|")[1] === root));
   return (
-    <button className={"icon-btn sandbox-tab-button" + (busy ? " is-busy" : "")} aria-label="Agent in a sandbox" title={"Claude Code in a sandbox: Docker, Docker Cloud or Modal\n⌥-click for Codex"} onClick={(e) => picker.open(e.currentTarget, projectId, e.altKey ? "codex" : "claude")}>
-      {busy ? <LoaderCircle size={15} className="is-spinning" /> : <Container size={15} />}
+    <button className={"icon-btn sandbox-tab-button" + (busy ? " is-busy" : "")} aria-label="Agent in a sandbox" title={"Claude Code in a sandbox: Docker, Docker Cloud, Modal or Vercel Sandbox\n⌥-click for Codex"} onClick={(e) => picker.open(e.currentTarget, projectId, e.altKey ? "codex" : "claude")}>
+      {busy ? <LoaderCircle size={15} className="is-spinning" /> : <SandboxCloud size={15} />}
       {running > 0 && <span className="sandbox-tab-count" aria-label={`${running} running`}>{running}</span>}
     </button>
   );
@@ -632,7 +641,7 @@ function Startup() {
       <SectionHead title="Machine size" lead="For new sandboxes. Default is the provider's own size." />
       <div className="settings-card">
         <div className="setting-row">
-          <span><strong>CPUs</strong><small>Local Docker: a limit. Docker Cloud: the nearest size (1, 2, 4, 8 or 16).</small></span>
+          <span><strong>CPUs</strong><small>Local Docker: a limit. Docker Cloud: the nearest size (1, 2, 4, 8 or 16). Vercel: up to 8, with 2 GB of memory each.</small></span>
           <select aria-label="CPUs" value={st.cpus ?? 0} onChange={(e) => save({ cpus: Number(e.target.value) || null })}>
             <option value={0}>Default</option>
             {[1, 2, 4, 8, 16].map((n) => <option key={n} value={n}>{n}</option>)}

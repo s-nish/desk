@@ -1,5 +1,7 @@
 import { createRoot } from "react-dom/client";
 import "@xterm/xterm/css/xterm.css";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/inter/wght-italic.css";
 import "./styles.css";
 import "./themes.css";
 import { App } from "./App";

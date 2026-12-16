@@ -271,6 +271,36 @@
   --wave-rgb: 45, 212, 191; --spark-rgb: 252, 115, 77; --wave-alpha: .36; --glow-a: #2dd4bf30; --glow-b: #fc734d33; --streak: #7eead917;
 }
 
+/* Christmas — The last train home. Classic red and gold on deep pine. */
+:root[data-theme="christmas"] {
+  color-scheme: dark;
+  --bg: #071a12; --surface: #0b2218; --bg-raised: #10291e; --bg-hover: #143024; --bg-press: #19392b; --bg-overlay: #0f271c;
+  --line: #1d3d2e; --line-strong: #33644c;
+  --text: #fbf7ee; --text-2: #e2e8dc; --muted: #b7c9bd; --muted-2: #a9bdb0;
+  --accent: #ff4d5e; --accent-ink: #1a0306; --accent-hi: #ff8a95; --warm: #ffd166;
+  --selection: #ff4d5e40; --danger: #ff8a7a;
+  --syntax-keyword: #ff7b88; --syntax-string: #9be7b4; --syntax-number: #ffd166; --syntax-function: #a2dffe; --syntax-type: #f6e7b7; --syntax-property: #c7e3d3; --syntax-tag: #ff9a8a;
+  --glass: color-mix(in srgb, var(--bg-overlay) 92%, transparent); --glass-edge: #fff3d628; --shadow: #00080480;
+  --scene: snow;
+  --wave-rgb: 236, 248, 242; --spark-rgb: 255, 209, 102; --wave-alpha: .4;
+  --glow-a: #ff4d5e2e; --glow-b: #ffd1662a; --streak: #ffffff08;
+}
+
+/* New Year — Midnight on the harbor. Bright gold on near-black. */
+:root[data-theme="new-year"] {
+  color-scheme: dark;
+  --bg: #06080f; --surface: #0b0f1a; --bg-raised: #111727; --bg-hover: #161e31; --bg-press: #1c263c; --bg-overlay: #101626;
+  --line: #1d2740; --line-strong: #33446a;
+  --text: #fbf8f0; --text-2: #e1dccd; --muted: #bdb7a6; --muted-2: #b0aa99;
+  --accent: #ffc83d; --accent-ink: #1a1000; --accent-hi: #ffe08a; --warm: #3bf0ff;
+  --selection: #ffc83d38; --danger: #ff7a7a;
+  --syntax-keyword: #ffcf5c; --syntax-string: #7fe9ff; --syntax-number: #ff8fb1; --syntax-function: #ffe9b0; --syntax-type: #9ff0c8; --syntax-property: #dcd8ea; --syntax-tag: #ffc83d;
+  --glass: color-mix(in srgb, var(--bg-overlay) 92%, transparent); --glass-edge: #ffe8ad2a; --shadow: #00000090;
+  --scene: fireworks;
+  --wave-rgb: 255, 200, 61; --spark-rgb: 59, 240, 255; --wave-alpha: .48;
+  --glow-a: #ffc83d24; --glow-b: #3bf0ff1c; --streak: #ffe08a0a;
+}
+
 :root[data-theme="ember-light"] {
   color-scheme: light;
   --bg: #fffaf6; --surface: #fbf1ea; --bg-raised: #ffffff; --bg-hover: #f6e6dc; --bg-press: #f0d9cc; --bg-overlay: #ffffff;
@@ -316,6 +346,33 @@
   --wave-rgb: 215, 215, 215; --spark-rgb: 252, 115, 77; --wave-alpha: .22; --glow-a: #ffffff0d; --glow-b: #fc734d1f; --streak: #ffffff0a;
 }
 
+:root[data-theme="carbon"] {
+  --bg: #191919; --surface: #0e0e0e; --bg-raised: #222222; --bg-hover: #262626; --bg-press: #2e2e2e; --bg-overlay: #1f1f1f;
+  --line: #2a2a2a; --line-strong: #3d3d3d;
+  --text: #f0f0f0; --text-2: #cfcfcf; --muted: #a3a3a3; --muted-2: #9c9c9c;
+  --accent: #f0f0f0; --accent-ink: #111111; --glass-edge: transparent;
+}
+
+/* Clean styling layer: the frame is one dark surface and each pane a rounded panel on it.
+   The browser column is left alone: its page is a native view that can't be rounded here. */
+:root[data-style="clean"] .app { background: var(--surface); }
+:root[data-style="clean"] :is(.titlebar, .statusbar) { background: none; box-shadow: none; border: 0; }
+:root[data-style="clean"] .body { padding: 0 8px 8px 0; }
+:root[data-style="clean"] .body > :is(.chat-main, .workspace):first-child { margin-left: 8px; }
+:root[data-style="clean"] .body > :is(.chat-main, .workspace), :root[data-style="clean"] .col > .project-tools { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+:root[data-style="clean"] .splitter { width: 8px; background: none; }
+:root[data-style="clean"] .splitter:is(:hover, .is-dragging) { background: linear-gradient(var(--line-strong), var(--line-strong)) center / 1px 100% no-repeat; }
+:root[data-style="clean"] :is(.project-tools, .project-tools .files, .chat-tabs, .tabbar) { background: var(--bg); }
+:root[data-style="clean"] .tab.is-active { background-color: color-mix(in srgb, var(--acct) 7%, var(--bg-raised)); box-shadow: none; }
+:root[data-style="clean"] .chat-composer { border-radius: 12px; border-color: var(--line); box-shadow: none; }
+:root[data-style="clean"] .btn { border-radius: 8px; }
+:root[data-style="clean"] :is(.launcher h1, .home h1, .settings-intro h2, .modal h2) { font-weight: 500; letter-spacing: -.02em; }
+
+:root[data-style="clean"] .home h1 em { font-style: normal; color: var(--muted); }
+:root[data-style="clean"] .home-card { background: var(--bg-raised); border-radius: 12px; }
+:root[data-style="clean"] .home-card.is-active { border-color: var(--line-strong); box-shadow: none; }
+:root[data-style="clean"] .home-card-dot { box-shadow: none; }
+
 /* Ambient backdrop: launcher/home screens and a short strip in the sidebar footer. */
 .launcher-inner, .home-inner { position: relative; z-index: 1; }
 .ambient { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
@@ -358,8 +415,7 @@
 :root[data-style="pixel"] :focus-visible { outline-color: var(--accent-hi); }
 :root[data-style="pixel"] :is(button, a, [role="switch"], [role="radio"], [role="tab"]):focus-visible { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
 :root[data-style="pixel"] .project-search:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); }
-:root[data-style="pixel"] .tab.is-active { border-color: var(--line-strong); box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 -2px 0 var(--accent), 0 4px 14px var(--shadow); }
-:root[data-style="pixel"] .chat-tab.is-active { box-shadow: inset 0 -2px 0 var(--accent); }
+:root[data-style="pixel"] .tab.is-active { box-shadow: inset 0 1px 0 var(--glass-edge), 0 4px 14px var(--shadow); }
 :root[data-style="pixel"] .tab.is-dirty:not(:hover) .tab-close::after { background: var(--warm); }
 :root[data-style="pixel"] .project.is-active { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 12%, transparent), transparent 85%), var(--bg-press); }
 :root[data-style="pixel"] .launch-tile { background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(6px); }
@@ -368,3 +424,156 @@
 :root[data-style="pixel"] .home-shell > .launcher { background: transparent; }
 :root[data-style="pixel"] :is(.theme-option.is-on, .theme-option[aria-checked="true"]) { box-shadow: 0 0 0 1px var(--accent), 0 8px 24px color-mix(in srgb, var(--accent) 15%, transparent); }
 :root[data-style="pixel"] .statusbar { border-top-color: transparent; background-image: linear-gradient(90deg, color-mix(in srgb, var(--accent) 40%, transparent), color-mix(in srgb, var(--warm) 33%, transparent) 70%, transparent); background-size: 100% 1px; background-repeat: no-repeat; }
+
+/* Tabs: which one is open, whose account it uses, and which are working.
+   --acct is the tab's account color (Settings can turn account colors off). */
+:root .tab:not(.is-active) { color: var(--muted); }
+:root .tab.is-active {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--acct) 55%, var(--line-strong));
+  background-color: color-mix(in srgb, var(--acct) 9%, var(--bg-press));
+}
+:root .tab.is-active::before { display: none; }
+:root .tab.is-active .tab-label { font-weight: 600; }
+.tab .tab-agent { opacity: .75; }
+.tab.is-active .tab-agent { opacity: 1; }
+.tab-badge { display: inline-flex; flex: none; opacity: .8; }
+
+/* The account, as a pill with its color. */
+:root .tab-account {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px 1px 6px; border-radius: 999px;
+  color: var(--muted); background: color-mix(in srgb, var(--acct) 8%, transparent);
+}
+:root .tab-account::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--acct); }
+:root .tab.is-active .tab-account { color: var(--text-2); background: color-mix(in srgb, var(--acct) 18%, transparent); }
+
+/* Working: the crew's square loader, and a shimmer across the title and the card. */
+.tab-busy { display: inline-flex; flex: none; margin-left: 2px; color: var(--ui-accent, var(--accent)); }
+:root :is(.tab.is-busy .tab-label, .chat-tab.is-busy .chat-tab-title, .agent-row.is-busy .chat-row-title) {
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--text-2) 0%, var(--text-2) 38%, color-mix(in srgb, var(--ui-accent, var(--accent)) 55%, var(--text)) 50%, var(--text-2) 62%, var(--text-2) 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text; background-clip: text;
+  animation: tab-shimmer 2.4s linear infinite;
+}
+:root .tab.is-busy, :root .chat-tab.is-busy {
+  background-image: linear-gradient(100deg, transparent 35%, color-mix(in srgb, var(--ui-accent, var(--accent)) 10%, transparent) 50%, transparent 65%);
+  background-size: 250% 100%;
+  animation: tab-shimmer 2.4s linear infinite;
+}
+@keyframes tab-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
+:root[data-motion="reduced"] :is(.tab.is-busy, .chat-tab.is-busy, .tab.is-busy .tab-label, .chat-tab.is-busy .chat-tab-title, .agent-row.is-busy .chat-row-title) { animation: none; background-image: none; }
+:root[data-motion="reduced"] :is(.tab.is-busy .tab-label, .chat-tab.is-busy .chat-tab-title, .agent-row.is-busy .chat-row-title) { color: var(--text-2); }
+@media (prefers-reduced-motion: reduce) {
+  :root :is(.tab.is-busy, .chat-tab.is-busy, .tab.is-busy .tab-label, .chat-tab.is-busy .chat-tab-title, .agent-row.is-busy .chat-row-title) { animation: none; background-image: none; }
+  :root :is(.tab.is-busy .tab-label, .chat-tab.is-busy .chat-tab-title, .agent-row.is-busy .chat-row-title) { color: var(--text-2); }
+}
+
+/* Seasonal editions. Keep the existing pixel typography and controls. */
+:root:is([data-theme="christmas"], [data-theme="new-year"]) .ambient-streaks {
+  display: none;
+}
+
+/* The normal wave strip is 150px tall and clipped by the footer.
+   Seasonal compositions need the actual visible dimensions. */
+:root:is([data-theme="christmas"], [data-theme="new-year"]) .ambient.is-strip {
+  inset: 0;
+  height: 100%;
+}
+
+:root:is([data-theme="christmas"], [data-theme="new-year"]) .ambient.is-strip .ambient-waves {
+  opacity: .72;
+}
+
+/* Keep small footer controls legible over a passing particle. */
+:root:is([data-theme="christmas"], [data-theme="new-year"])
+  .sidebar-foot :is(.usage-ring, .foot-btn):not(:hover) {
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+}
+
+/* Christmas: cold sky above, a narrow band of warmth below. */
+:root[data-theme="christmas"] .home-shell .ambient-glow {
+  background:
+    radial-gradient(62% 32% at 18% -4%, #ffd18c0d, transparent 83%),
+    radial-gradient(75% 58% at 84% 110%, var(--glow-a), transparent 80%),
+    radial-gradient(48% 24% at 16% 106%, var(--glow-b), transparent 83%);
+}
+
+:root[data-theme="christmas"] .titlebar {
+  box-shadow:
+    inset 0 1px 0 #d6ffec24,
+    inset 0 -1px 0 var(--line);
+}
+
+:root[data-theme="christmas"] .tab.is-active {
+  box-shadow:
+    inset 0 1px 0 #d6ffec32,
+    0 4px 14px var(--shadow),
+    0 2px 18px #ff89820b;
+}
+
+:root[data-theme="christmas"] .eyebrow::before {
+  border-radius: 1px;
+  background: var(--warm);
+  box-shadow: 0 0 9px #ffd18c88;
+}
+
+/* New Year: a midnight sky reflected in the lower edge. */
+:root[data-theme="new-year"] .home-shell .ambient-glow {
+  background:
+    radial-gradient(52% 78% at 0% 45%, #17478024, transparent 85%),
+    radial-gradient(52% 78% at 100% 30%, #17478024, transparent 85%),
+    radial-gradient(85% 28% at 50% 106%, var(--glow-a), transparent 80%),
+    linear-gradient(180deg, #07132933, transparent 55%, #09172e66);
+}
+
+:root[data-theme="new-year"] .tab.is-active {
+  box-shadow:
+    inset 0 1px 0 #ffe8ad57,
+    0 4px 14px var(--shadow),
+    0 2px 18px #ffd1770c;
+}
+
+:root[data-theme="new-year"] .eyebrow::before {
+  width: 5px;
+  height: 5px;
+  border-radius: 0;
+  transform: rotate(45deg);
+  background: var(--accent);
+  box-shadow: 0 0 9px #ffd17777;
+}
+
+:root[data-theme="new-year"] .statusbar {
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    #ffd17750 24%,
+    #ffe8ad75 50%,
+    #ffd17750 76%,
+    transparent
+  );
+}
+
+/* Settings uses is-selected and aria-pressed in this checkout. */
+:root:is([data-theme="christmas"], [data-theme="new-year"])
+  .theme-card .theme-option.is-selected .theme-preview {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--ui-accent),
+    0 7px 20px color-mix(in srgb, var(--ui-accent) 14%, transparent);
+}
+
+/* Seasonal composer: the parade's canvas sits on the input bar's top edge; snow settles on it. */
+.chat-composer { position: relative; }
+.composer-parade { position: absolute; left: -24px; width: calc(100% + 48px); bottom: calc(100% - 6px); height: 160px; pointer-events: none; z-index: 3; }
+:root[data-theme="christmas"] .chat-composer::after {
+  content: ""; position: absolute; left: 14px; right: 14px; top: -6px; height: 10px; pointer-events: none;
+  /* Three uneven rows of lumps, so the snow looks settled rather than stamped. */
+  background:
+    radial-gradient(ellipse 9px 6px at 9px 10px, #f4fbff 98%, transparent) 0 0 / 31px 10px repeat-x,
+    radial-gradient(ellipse 6px 4px at 6px 10px, #ffffff 98%, transparent) 13px 2px / 19px 10px repeat-x,
+    radial-gradient(ellipse 12px 5px at 12px 10px, #e6f1fa 98%, transparent) 5px 3px / 47px 10px repeat-x,
+    linear-gradient(#eef6ff, #eef6ff) 0 9px / 100% 2px no-repeat;
+  filter: drop-shadow(0 -1px 2px #ffffff26);
+}
+.snowfall { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 60; }

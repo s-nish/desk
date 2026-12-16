@@ -10,7 +10,7 @@ import { Markdown } from "../markdown";
 import { UsageRing } from "../feedui/UsageRing";
 import type { PhoneAction, PhoneEntry, PhonePayload, PhoneSession, PhoneThread } from "./protocol";
 
-const AGENT: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", cursor: "Cursor", grok: "Grok", opencode: "OpenCode", shell: "Terminal" };
+const AGENT: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", cursor: "Cursor", grok: "Grok", opencode: "OpenCode", fx: "fx", shell: "Terminal" };
 
 type Link = "connecting" | "live" | "offline" | "unpaired";
 

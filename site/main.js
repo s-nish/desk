@@ -31,14 +31,20 @@
 
   /* ── Motion ── */
   const motionBtn = document.querySelector("[data-motion-toggle]");
-  const syncMotionUI = () => motionBtn && motionBtn.setAttribute("aria-pressed", String(root.dataset.motion !== "off"));
+  const syncMotionUI = () => {
+    if (!motionBtn) return;
+    motionBtn.setAttribute("aria-pressed", String(motionOn()));
+    // The system's Reduce Motion setting wins, so the switch can't turn motion on.
+    motionBtn.disabled = reduced.matches;
+    motionBtn.title = reduced.matches ? "Off because Reduce Motion is on in your system settings" : "";
+  };
   motionBtn?.addEventListener("click", () => {
     if (root.dataset.motion === "off") { delete root.dataset.motion; store.set("desk-site-motion", null); }
     else { root.dataset.motion = "off"; store.set("desk-site-motion", "off"); }
     syncMotionUI();
-    pixels.forEach((p) => p.restart());
+    [...pixels, ...parades].forEach((p) => p.restart());
   });
-  reduced.addEventListener("change", () => pixels.forEach((p) => p.restart()));
+  reduced.addEventListener("change", () => { syncMotionUI(); [...pixels, ...parades].forEach((p) => p.restart()); });
 
   /* ── Nav ── */
   const nav = document.querySelector("[data-nav]");
@@ -112,6 +118,18 @@
       timer = setTimeout(() => { btn.classList.remove("done"); if (label) label.textContent = "Copy"; btn.setAttribute("aria-label", "Copy install command"); }, 1800);
     });
   });
+
+  /* ── Changelog: mark the version being read ── */
+  const toc = [...document.querySelectorAll("[data-toc] a")];
+  if (toc.length) {
+    const releases = toc.map((a) => document.querySelector(a.getAttribute("href")));
+    const mark = () => {
+      const i = Math.max(0, releases.findLastIndex((r) => r.getBoundingClientRect().top < innerHeight * 0.35));
+      toc.forEach((a, n) => (n === i ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current")));
+    };
+    addEventListener("scroll", mark, { passive: true });
+    mark();
+  }
 
   /* ── Reveal on scroll ── */
   const io = new IntersectionObserver(
@@ -236,6 +254,144 @@
     new IntersectionObserver(([e]) => { visible = e.isIntersecting; }).observe(canvas);
     return { restart };
   }
+
+  /* ── Pixel pals ───────────────────────────────────────────────
+     The app's crew characters (pets.js). Parades hop along an edge,
+     turning at the ends and stopping to rest. They pause off-screen
+     or in a hidden tab, and stand still when motion is off. */
+  const PETS = window.DESK_PETS || [];
+  const petSvg = (pet) => {
+    const paths = (layer) => layer.map((l) => `<path fill="${l.color}" d="${l.d}"/>`).join("");
+    return `<svg class="pet" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">${paths(pet.body)}<g class="pet-eyes">${paths(pet.eyes)}</g></svg>`;
+  };
+  const petById = (id) => PETS.find((p) => p.id === id);
+
+  document.querySelectorAll("[data-pet]").forEach((el) => {
+    const pet = petById(el.dataset.pet);
+    if (pet) { el.style.background = pet.tile; el.innerHTML = petSvg(pet); }
+  });
+
+  function Parade(el) {
+    const all = el.dataset.parade.split(",").map(petById).filter(Boolean).map((pet, i) => {
+      const node = document.createElement("span");
+      node.className = "hopper";
+      node.style.setProperty("--blink", `${-i * 1.3}s`);
+      node.innerHTML = `<i class="hop-shadow"></i><span class="hop-body">${petSvg(pet)}</span>`;
+      el.append(node);
+      return {
+        node, body: node.querySelector(".hop-body"), shadow: node.querySelector(".hop-shadow"),
+        dir: i % 2 ? -1 : 1, x: 0, from: 0, to: 0, landed: 0,
+        start: 0, rest: 400 + i * 370, hops: 2 + (i % 3), time: 520 + (i % 3) * 60, high: 18 + (i % 4) * 4,
+      };
+    });
+    let raf = 0, visible = false, width = 0, size = 48, shown = [], now = 0, last = 0;
+
+    const place = (p, x, lift, squash) => {
+      p.node.style.transform = `translateX(${Math.round(x)}px)`;
+      p.body.style.transform = `translateY(${-Math.round(lift)}px) rotate(${lift > 1 ? p.dir * 4 : 0}deg) scale(${1 + squash}, ${1 - squash})`;
+      p.shadow.style.transform = `scaleX(${1 - Math.min(0.5, lift / 60)})`;
+    };
+    const layout = () => {
+      width = el.clientWidth;
+      size = +el.dataset.size || (width < 560 ? 32 : 48);
+      el.style.setProperty("--pal", `${size}px`);
+      shown = all.slice(0, width < 560 ? 3 : all.length);
+      all.forEach((p) => { p.node.hidden = !shown.includes(p); });
+      shown.forEach((p, i) => {
+        p.x = p.from = p.to = Math.max(0, Math.round(((i + 0.5) / shown.length) * width - size / 2));
+        p.start = now + p.rest;
+        place(p, p.x, 0, 0);
+      });
+    };
+    const step = (p, t) => {
+      if (t < p.start) {
+        // Settle once after landing, then leave a resting pal alone.
+        if (p.landed && t - p.landed > 80) { p.landed = 0; place(p, p.x, 0, 0); }
+        return;
+      }
+      const k = (t - p.start) / p.time;
+      if (k >= 1) {
+        p.x = p.to;
+        p.from = p.to;
+        // A few hops, then a rest; the next hop may go the other way.
+        if (--p.hops <= 0) {
+          p.hops = 2 + Math.floor(Math.random() * 4);
+          p.start = t + 700 + Math.random() * 1800;
+          if (Math.random() < 0.35) p.dir *= -1;
+        } else p.start = t + 90;
+        // Turn round at an edge or another pal. Boxed in? Hop on the spot.
+        const max = Math.max(0, width - size);
+        const free = (x) => x >= 0 && x <= max && shown.every((o) => o === p || (Math.abs(o.x - x) >= size && Math.abs(o.to - x) >= size));
+        const next = (dir) => p.x + dir * Math.round(size * 0.5);
+        if (!free(next(p.dir))) p.dir *= -1;
+        p.to = free(next(p.dir)) ? next(p.dir) : p.x;
+        p.landed = t;
+        place(p, p.x, 0, 0.1);
+        return;
+      }
+      const lift = Math.sin(Math.PI * k) * p.high;
+      place(p, p.from + (p.to - p.from) * k, lift, k < 0.12 || k > 0.88 ? 0.1 : -0.06);
+    };
+    const loop = (time) => {
+      raf = requestAnimationFrame(loop);
+      const gap = Math.min(50, time - last);
+      last = time;
+      now += gap;
+      shown.forEach((p) => step(p, now));
+    };
+    // Frames only run while the parade can be seen.
+    const play = () => {
+      cancelAnimationFrame(raf);
+      if (motionOn() && visible && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(loop); }
+    };
+    const restart = () => { layout(); play(); };
+    new ResizeObserver(() => { if (el.clientWidth !== width) restart(); }).observe(el);
+    new IntersectionObserver((entries) => { visible = entries.at(-1).isIntersecting; play(); }).observe(el);
+    document.addEventListener("visibilitychange", play);
+    return { restart };
+  }
+  const parades = PETS.length ? [...document.querySelectorAll("[data-parade]")].map(Parade) : [];
+
+  /* Tap a pal: it hops, with a few pixel hearts, and says hi. */
+  const HELLO = {
+    cat: "Meow! Bug spotted.", pup: "Woof! Fetching that file.", bunny: "Hop to it!", fox: "I have a clever plan.",
+    panda: "Snack first, then ship.", frog: "Ribbit. Tests are green!", penguin: "Staying cool under load.", chick: "Peep! Fresh branch.",
+    axolotl: "Smiling through the merge.", octopus: "Eight arms, eight tasks.", robot: "Beep. Ready.", ghost: "Boo! No scary diffs.",
+  };
+  const HEART = '<svg viewBox="0 0 7 6" shape-rendering="crispEdges"><path d="M1 0h2v1h1V0h2v1h1v2H6v1H5v1H4v1H3V5H2V4H1V3H0V1h1z"/></svg>';
+  const pals = document.querySelector("[data-pals]");
+  const say = document.querySelector("[data-pals-say]");
+  if (pals) PETS.forEach((pet, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "pal";
+    b.style.background = pet.tile;
+    b.style.setProperty("--blink", `${-i * 0.7}s`);
+    b.setAttribute("aria-label", `Say hi to the ${pet.name.toLowerCase()}`);
+    b.innerHTML = petSvg(pet);
+    b.addEventListener("click", () => {
+      pals.querySelector(".hi")?.classList.remove("hi");
+      b.classList.add("hi");
+      say.textContent = `${pet.name}: ${HELLO[pet.id] || "Hi!"}`;
+      if (!motionOn()) return;
+      b.querySelector(".pet").getAnimations().filter((a) => a.id === "hi").forEach((a) => a.cancel());
+      b.querySelector(".pet").animate(
+        [{ transform: "none" }, { transform: "translateY(-14px) scale(.94, 1.06)" }, { transform: "translateY(0) scale(1.08, .92)" }, { transform: "none" }],
+        { id: "hi", duration: 520, easing: "ease-out" }
+      );
+      for (let n = -1; n <= 1; n++) {
+        const heart = document.createElement("i");
+        heart.className = "heart";
+        heart.innerHTML = HEART;
+        b.append(heart);
+        heart.animate(
+          [{ transform: "translate(-50%, 0)", opacity: 1 }, { transform: `translate(calc(-50% + ${n * 22}px), ${-44 - (n ? 0 : 12)}px)`, opacity: 0 }],
+          { duration: 800, easing: "ease-out" }
+        ).finished.finally(() => heart.remove());
+      }
+    });
+    pals.append(b);
+  });
 
   const pixels = [...document.querySelectorAll("canvas[data-pixels]")].map(Pixels);
   syncThemeUI();

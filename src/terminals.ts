@@ -5,6 +5,7 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { reloadGlyphsAfterMerge } from "./glyphAtlas";
 import { listen } from "@tauri-apps/api/event";
 import { appearanceColors, isLightTheme } from "./appearance";
 import { useDesk } from "./store";
@@ -271,6 +272,7 @@ export function mountTerminal(key: string, hooks: TerminalHooks, container: HTML
       // Browsers cap live WebGL contexts; fall back to the DOM renderer when one is lost.
       webgl.onContextLoss(() => webgl.dispose());
       entry.term.loadAddon(webgl);
+      reloadGlyphsAfterMerge(entry.term, webgl);
     } catch {
       /* DOM renderer */
     }

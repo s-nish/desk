@@ -1,9 +1,9 @@
 // The live agent feed and the actions it takes back: Allow, Deny, reply, stop,
 // open, mark seen. The tray menu, the notch and the phone page all go through here.
 
-import { TOOL_LABEL, chatView, useDesk } from "./store";
+import { TOOL_LABEL, useDesk } from "./store";
 import { ipc } from "./ipc";
-import { answer, canAllowOnce, enqueue, markUnread, send, showChat, showStripTab, stop, useChats } from "./chat";
+import { answer, canAllowOnce, enqueue, markUnread, send, showChat, stop, useChats } from "./chat";
 import { cleanTitle } from "./components/Workspace";
 import { provider } from "./sandbox/providers";
 import { buildFeedFrom, type FeedAction, type FeedItem } from "./feedCore";
@@ -28,7 +28,6 @@ export function buildFeed(): FeedItem[] {
   return items;
 }
 
-/** Shows what a feed row points at: a chat, or a terminal tab in whichever view is on. */
 /** Shows a chat or tab, if it's in this window, and brings the window forward. */
 export function openFeedItem(id: string) {
   const desk = useDesk.getState();
@@ -39,12 +38,7 @@ export function openFeedItem(id: string) {
   const tab = desk.tabs.find((t) => t.id === id.slice(2));
   if (!tab) return;
   void ipc.windowFocus().catch(() => {});
-  if (desk.preferences.uiMode === "chat") {
-    chatView.showTerminal?.(tab.id);
-    showStripTab(`t:${tab.id}`);
-  } else {
-    desk.selectTab(tab.id);
-  }
+  desk.selectTab(tab.id);
 }
 
 export function applyFeedAction(action: FeedAction) {

@@ -15,13 +15,14 @@ Projects, terminals, files, git and chat in one window, and the right account fo
 ![Apple silicon](https://img.shields.io/badge/Apple%20silicon-arm64-0297DE?style=flat-square)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-FC734D?style=flat-square&logo=tauri&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-EAF4F8?style=flat-square)
-![Sandboxes on Modal](https://img.shields.io/badge/Sandboxes-Modal-7FEE64?style=flat-square&labelColor=0b0b0d)
+![Version 2.0](https://img.shields.io/badge/Desk-2.0-FC734D?style=flat-square)
+![Sandboxes](https://img.shields.io/badge/Sandboxes-Docker%20·%20Modal%20·%20Vercel-7FEE64?style=flat-square&labelColor=0b0b0d)
 
 <br>
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="site/assets/shots/home-light.png">
-  <img src="site/assets/shots/home-dark.png" alt="Desk's Home screen: every project as a card with one-click Claude Code, Codex and Shell sessions, recent conversations, and usage rings in the sidebar." width="100%">
+  <img src="site/assets/shots/home-dark.png" alt="Desk's Home screen: projects with one-click Claude Code, Codex and Shell sessions, recent conversations, and usage rings in the sidebar." width="100%">
 </picture>
 
 <sub>The screenshot follows your GitHub theme. Switch between light and dark to see both.</sub>
@@ -34,19 +35,40 @@ Projects, terminals, files, git and chat in one window, and the right account fo
 
 <table>
   <tr>
-    <td align="center" width="14%"><img src=".github/assets/claude.svg" width="48" alt=""><br><sub><b>Claude Code</b></sub></td>
-    <td align="center" width="14%"><img src=".github/assets/codex.svg" width="48" alt=""><br><sub><b>Codex</b></sub></td>
-    <td align="center" width="14%"><img src=".github/assets/gemini.svg" width="48" alt=""><br><sub><b>Gemini CLI</b></sub></td>
-    <td align="center" width="14%"><img src=".github/assets/cursor.svg" width="48" alt=""><br><sub><b>Cursor Agent</b></sub></td>
-    <td align="center" width="14%"><img src=".github/assets/grok.svg" width="48" alt=""><br><sub><b>Grok</b></sub></td>
-    <td align="center" width="14%"><img src=".github/assets/opencode.svg" width="48" alt=""><br><sub><b>OpenCode</b></sub></td>
-    <td align="center" width="14%"><img src=".github/assets/github.svg" width="48" alt=""><br><sub><b>GitHub</b></sub></td>
+    <td align="center" width="12%"><img src=".github/assets/claude.svg" width="48" alt=""><br><sub><b>Claude Code</b></sub></td>
+    <td align="center" width="12%"><img src=".github/assets/codex.svg" width="48" alt=""><br><sub><b>Codex</b></sub></td>
+    <td align="center" width="12%"><img src=".github/assets/gemini.svg" width="48" alt=""><br><sub><b>Gemini CLI</b></sub></td>
+    <td align="center" width="12%"><img src=".github/assets/cursor.svg" width="48" alt=""><br><sub><b>Cursor Agent</b></sub></td>
+    <td align="center" width="12%"><img src=".github/assets/grok.svg" width="48" alt=""><br><sub><b>Grok</b></sub></td>
+    <td align="center" width="12%"><img src=".github/assets/opencode.svg" width="48" alt=""><br><sub><b>OpenCode</b></sub></td>
+    <td align="center" width="12%"><img src=".github/assets/fx.svg" width="48" alt=""><br><sub><b>fx</b></sub></td>
+    <td align="center" width="12%"><img src=".github/assets/github.svg" width="48" alt=""><br><sub><b>GitHub</b></sub></td>
   </tr>
 </table>
 
 Desk runs the command-line tools you already have installed and signed in. It never stores or sends your tokens, unless you paste one into Settings ▸ Sandboxes so an agent can sign in inside a sandbox; that token is kept in a file only you can read and goes only to that sandbox.
 
-## New in 1.5
+## New in 2.0: say hi to your crew
+
+<p align="center">
+  <img src="site/assets/shots/crew.png" alt="A crew at work in Desk: the lead's chat, the saved crew in the sidebar and the Crew panel." width="100%">
+  <br><sub>The lead's chat in the middle, with the Crew panel on the right.</sub>
+</p>
+
+|  |  |
+| --- | --- |
+| 🧑‍✈️ **Crews** | One agent leads a whole crew. Tell the lead what you want: it plans the work, shares it out to Claude Code, Codex and friends, and reports back. Each member gets its own worktree, or they share one folder. Press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>D</kbd> to start one. |
+| 🐾 **Pixel pals** | Twelve original pixel characters (a cat, pup, bunny, fox and more) give every crew a face. |
+| 🏠 **A new Home** | Type what you want, pick the project and agent, and press <kbd>Enter</kbd> to start. Agents that are working or waiting on you sit right under it, with projects and recent conversations below. |
+| 𝕏 **Your X feed, beside your work** | The X button next to the browser button opens your feed in a side panel. Sign in once, with Google or Apple too, and you stay signed in. |
+| 🎄 **Christmas and New Year** | Falling snow, string lights and Santa's sleigh and reindeer skiing along the chat box. At midnight, fireworks over the harbor and above every message you send. |
+| ☁️ **Vercel Sandbox** | A fourth sandbox, next to Docker, Docker Cloud and Modal. Its disk is saved when it stops. |
+| ⚡ **fx joins Desk** | Run fx, the small open coding agent from Vercel Labs, in chats and terminals. |
+| ✨ **Clearer tabs, permissions that stick** | Every tab shows its agent and account. New chats start with the permission you last chose, and the crew follows the lead's. |
+
+See the [full changelog](site/changelog.html).
+
+## Also in Desk
 
 | | |
 | --- | --- |
@@ -84,7 +106,7 @@ Desk runs the command-line tools you already have installed and signed in. It ne
 
 <table>
   <tr>
-    <td width="50%"><img src="site/assets/shots/settings-appearance.png" alt="Appearance settings with theme previews"><br><sub><b>Appearance.</b> 24 app themes, dark and light.</sub></td>
+    <td width="50%"><img src="site/assets/shots/settings-appearance.png" alt="Appearance settings with theme previews"><br><sub><b>Appearance.</b> 31 app themes, dark and light.</sub></td>
     <td width="50%"><img src="site/assets/shots/settings-terminal.png" alt="Terminal settings with colour palettes"><br><sub><b>Terminal.</b> 18 palettes with a live preview.</sub></td>
   </tr>
   <tr>
@@ -93,7 +115,7 @@ Desk runs the command-line tools you already have installed and signed in. It ne
   </tr>
 </table>
 
-Desk opens in **Electric**: Midnight `#02070A`, Electric Blue `#0297DE` and a touch of Cantaloupe `#FC734D`, with serif headings, pill buttons and an animated pixel-wave backdrop on Home. The four **pixel themes** are Electric, Electric Light, Ember and Aurora. Turn the animation off from the sidebar or **Settings ▸ Appearance**. It always stays still when Reduce motion is on.
+Desk opens in **Electric**: Midnight `#02070A`, Electric Blue `#0297DE` and a touch of Cantaloupe `#FC734D`, with serif headings, pill buttons and an animated pixel-wave backdrop on Home. Ten themes have **pixel backdrops**, including Electric, Ember, Aurora and the seasonal **Christmas** and **New Year**, which add snow, Santa's sleigh and fireworks to the chat box. Turn the animation off from the sidebar or **Settings ▸ Appearance**. It always stays still when Reduce motion is on.
 
 ## Install
 
@@ -150,7 +172,7 @@ Drop folders on the window to add projects. Drop files on a terminal to paste th
 
 **Workspace**
 
-- **Home** appears whenever nothing is open: every project as a card with one-click Claude Code, Codex and Shell sessions, plus recent conversations.
+- **Home** appears whenever nothing is open: a prompt that starts a chat in any project, live agents and crews, every project with one-click Claude Code, Codex and Shell sessions, plus recent conversations.
 - **Recovery** restores open files, unsaved buffers, tab selection and split layout. Changed files on disk show a conflict before overwrite. Terminal tabs restore as restart cards.
 - **Tab order:** drag tabs to reorder, or focus one and use <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>←</kbd> / <kbd>→</kbd>. <kbd>Esc</kbd> cancels a drag.
 - **Split panes:** click a pane to target it, drag the divider or use its arrow keys to resize.
@@ -169,7 +191,7 @@ Drop folders on the window to add projects. Drop files on a terminal to paste th
 
 **Appearance**
 
-- 24 themes, or match your system. Comfortable or compact spacing, panel visibility and optional account colours.
+- 31 themes, or match your system. Comfortable or compact spacing, panel visibility and optional account colours.
 - Preferences are saved on this Mac.
 
 </details>
@@ -215,4 +237,4 @@ Set `CHROME_PATH` to use a different Chrome, or `DESK_TEST_URL` for a different 
 
 [MIT](LICENSE)
 
-<sub>Claude, Codex, Gemini, Cursor, Grok, OpenCode and GitHub are trademarks of their owners. Desk is independent and not affiliated with them. Logos from [Lobe Icons](https://lobehub.com/icons) (MIT).</sub>
+<sub>Claude, Codex, Gemini, Cursor, Grok, OpenCode, fx and GitHub are trademarks of their owners. Desk is independent and not affiliated with them. Logos from [Lobe Icons](https://lobehub.com/icons) (MIT).</sub>

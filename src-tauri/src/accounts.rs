@@ -18,6 +18,7 @@ pub enum Kind {
     Cursor,
     Grok,
     OpenCode,
+    Fx,
     #[serde(rename = "github")]
     GitHub,
 }
@@ -31,6 +32,7 @@ impl Kind {
             Kind::Cursor => ".cursor",
             Kind::Grok => ".grok",
             Kind::OpenCode => ".opencode",
+            Kind::Fx => ".fx",
             // gh's own default; extra accounts are `~/.config/gh-<name>` (GH_CONFIG_DIR).
             Kind::GitHub => ".config/gh",
         }
@@ -44,7 +46,7 @@ impl Kind {
             // `GEMINI_CLI_HOME=<dir>` keeps its files in `<dir>/.gemini`.
             Kind::Gemini => &["settings.json", "oauth_creds.json", "google_accounts.json", ".gemini"],
             Kind::Cursor => &["cli-config.json"],
-            Kind::Grok | Kind::OpenCode => &[],
+            Kind::Grok | Kind::OpenCode | Kind::Fx => &[],
             Kind::GitHub => &["hosts.yml", "config.yml"],
         }
     }
@@ -57,6 +59,7 @@ impl Kind {
             "cursor" => Ok(Kind::Cursor),
             "grok" => Ok(Kind::Grok),
             "opencode" => Ok(Kind::OpenCode),
+            "fx" => Ok(Kind::Fx),
             "github" => Ok(Kind::GitHub),
             _ => Err(format!("unknown account kind: {s}")),
         }
@@ -169,8 +172,9 @@ fn describe(kind: Kind, path: &Path, is_default: bool) -> DetectedAccount {
         Kind::Claude => claude_identity(path, is_default),
         Kind::Codex => codex_identity(path),
         Kind::Gemini => gemini_identity(path, is_default),
-        // Cursor Agent and Grok don't expose who is signed in; the UI says so.
-        Kind::Cursor | Kind::Grok => (None, None, false),
+        // Cursor Agent, Grok and fx don't expose who is signed in; the UI says so.
+        // fx keeps its keys in the macOS Keychain, which Desk never reads.
+        Kind::Cursor | Kind::Grok | Kind::Fx => (None, None, false),
         // OpenCode keeps provider keys in ~/.local/share/opencode/auth.json (never read here).
         Kind::OpenCode => (None, None, home().join(".local/share/opencode/auth.json").exists()),
         Kind::GitHub => github_identity(path),
@@ -336,7 +340,7 @@ fn slug(name: &str) -> String {
 /// An existing directory is reused, never cleared.
 pub fn create(kind: &str, name: &str) -> Result<String, String> {
     let kind = Kind::parse(kind)?;
-    if matches!(kind, Kind::Cursor | Kind::Grok | Kind::OpenCode) {
+    if matches!(kind, Kind::Cursor | Kind::Grok | Kind::OpenCode | Kind::Fx) {
         return Err("This tool keeps one sign-in per Mac, so it can't have extra accounts".into());
     }
     let s = slug(name);
@@ -401,6 +405,7 @@ mod tests {
     fn single_account_tools_cannot_create_folders() {
         assert!(create("grok", "work").is_err());
         assert!(create("cursor", "work").is_err());
+        assert!(create("fx", "work").is_err());
     }
 
     #[test]

@@ -17,9 +17,9 @@ try {
   await page.getByRole('heading', { name: 'studio', exact: true }).waitFor();
   assert.equal(await page.locator('.project.is-active').evaluate(el => getComputedStyle(el).boxShadow), 'none');
   await page.getByRole('button', { name: 'Open settings' }).click();
-  assert.equal(await page.locator('.theme-option').count(), 28);
+  assert.equal(await page.locator('.theme-option').count(), 31);
   const contrastResults = [];
-  for (const name of ['Electric', 'Ember', 'Aurora', 'Electric Light', 'Ember Light', 'Aurora Light', 'Snow', 'Onyx', 'Black', 'Obsidian', 'Graphite', 'Dim Soft', 'Light', 'Porcelain', 'Silver', 'Mist']) {
+  for (const name of ['Electric', 'Ember', 'Aurora', 'Christmas', 'New Year', 'Electric Light', 'Ember Light', 'Aurora Light', 'Snow', 'Onyx', 'Carbon', 'Black', 'Obsidian', 'Graphite', 'Dim Soft', 'Light', 'Porcelain', 'Silver', 'Mist']) {
     await page.locator('.theme-option').filter({ has: page.locator('.theme-name', { hasText: new RegExp(`^${name}$`) }) }).click();
     const result = await page.evaluate(() => {
       const css = getComputedStyle(document.documentElement);
@@ -30,9 +30,35 @@ try {
       };
       const ratio = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
       const pairs = ['--text', '--text-2', '--muted', '--muted-2'].flatMap(fg => ['--bg', '--surface', '--bg-raised', '--bg-press', '--bg-hover', '--bg-overlay'].map(bg => ({ fg, bg, ratio: ratio(luminance(hex(fg)), luminance(hex(bg))) })));
-      return { theme: document.documentElement.dataset.theme, minimum: Math.min(...pairs.map(p => p.ratio)), failed: pairs.filter(p => p.ratio < 4.5) };
+      const theme = document.documentElement.dataset.theme;
+      const seasonal = theme === 'christmas' || theme === 'new-year';
+
+      if (seasonal) {
+        for (const bg of ['--accent', '--accent-hi']) {
+          pairs.push({
+            fg: '--accent-ink',
+            bg,
+            ratio: ratio(luminance(hex('--accent-ink')), luminance(hex(bg))),
+          });
+        }
+      }
+
+      return {
+        theme,
+        scene: hex('--scene'),
+        style: document.documentElement.dataset.style,
+        scheme: document.documentElement.dataset.colorScheme,
+        minimum: Math.min(...pairs.map(p => p.ratio)),
+        failed: pairs.filter(p => p.ratio < 4.5),
+      };
     });
     assert.deepEqual(result.failed, [], `Text contrast: ${name}`);
+
+    if (name === 'Christmas' || name === 'New Year') {
+      assert.equal(result.scene, name === 'Christmas' ? 'snow' : 'fireworks');
+      assert.equal(result.style, 'pixel');
+      assert.equal(result.scheme, 'dark');
+    }
     contrastResults.push({ theme: result.theme, minimum: result.minimum.toFixed(2) });
     await screenshot(`theme-${name.toLowerCase()}`);
   }
@@ -102,7 +128,7 @@ try {
   assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 960 && bounds.y + bounds.height <= 600);
   await screenshot('minimum-size');
   assert.deepEqual(errors, []);
-  console.log('PASS: sixteen theme contrast checks, persistence, system appearance, 18 terminal presets, real terminal wheel/keyboard scrollback, incoming output, return to latest, alternate screen, live theme changes, minimum window size.');
+  console.log('PASS: nineteen theme contrast checks, seasonal scenes, persistence, system appearance, 18 terminal presets, real terminal wheel/keyboard scrollback, incoming output, return to latest, alternate screen, live theme changes, minimum window size.');
   console.table(contrastResults);
 } catch (e) {
   await screenshot('failure');

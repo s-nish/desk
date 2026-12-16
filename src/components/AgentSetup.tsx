@@ -197,7 +197,7 @@ export function AgentSetupSettings() {
       <RulesCard />
       <h3 className="settings-subhead">MCP servers</h3>
       <McpCard />
-      <p className="settings-note">Desk passes these servers to each agent as it starts (Claude Code's --mcp-config, Codex's -c settings, session/new for the others) and changes nothing in ~/.claude, ~/.codex or any agent's own config. Untrusted folders get none. In a sandbox, only URL servers go along, since a command may not exist there. Gemini CLI, Cursor Agent, Grok and OpenCode get them in chats, not in their own terminal tabs.</p>
+      <p className="settings-note">Desk passes these servers to each agent as it starts (Claude Code's --mcp-config, Codex's -c settings, session/new for the others) and changes nothing in ~/.claude, ~/.codex or any agent's own config. Untrusted folders get none. In a sandbox, only URL servers go along, since a command may not exist there. Gemini CLI, Cursor Agent, Grok, OpenCode and fx get them in chats, not in their own terminal tabs.</p>
     </>
   );
 }

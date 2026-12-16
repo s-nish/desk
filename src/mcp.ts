@@ -95,10 +95,16 @@ export function codexMcpArgs(servers: McpServer[]): string[] {
 
 /** ACP session/new's mcpServers. Secret variables are in the agent's own
  *  environment, which the servers it starts inherit. */
-export function acpMcpServers(servers: McpServer[]) {
-  return servers.map((s) => s.kind === "http"
-    ? { type: "http", name: s.name, url: s.url.trim(), headers: [] }
-    : { name: s.name, command: s.command.trim(), args: s.args, env: Object.entries(s.env).map(([name, value]) => ({ name, value })) });
+export function acpMcpServers(servers: McpServer[], absolute = false) {
+  return servers.map((s) => {
+    if (s.kind === "http") return { type: "http", name: s.name, url: s.url.trim(), headers: [] };
+    const env = Object.entries(s.env).map(([name, value]) => ({ name, value }));
+    const command = s.command.trim();
+    // fx refuses a server whose command isn't an absolute path, so a bare `npx` goes
+    // through a login shell, which finds it on the same PATH a terminal would.
+    if (absolute && !command.startsWith("/")) return { name: s.name, command: "/bin/sh", args: ["-lc", 'exec "$0" "$@"', command, ...s.args], env };
+    return { name: s.name, command, args: s.args, env };
+  });
 }
 
 /** Splits a command line typed in the form into the program and its arguments. */

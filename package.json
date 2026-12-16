@@ -1,7 +1,7 @@
 {
   "name": "desk",
   "private": true,
-  "version": "1.5.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -25,7 +25,10 @@
     "test:agent-setup": "node tests/agent-setup.mjs",
     "test:sidebar": "node tests/sidebar.mjs",
     "test:browser-ui": "node tests/browser-ui.mjs",
-    "test:remote": "node tests/remote.mjs"
+    "test:remote": "node tests/remote.mjs",
+    "test:crew": "node tests/crew.mjs",
+    "test:permissions": "node tests/permissions.mjs",
+    "test:glyphs": "node tests/glyphs.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -43,6 +46,7 @@
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
+    "@fontsource-variable/inter": "^5.3.0",
     "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-dialog": "^2.8.3",

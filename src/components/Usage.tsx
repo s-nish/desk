@@ -300,7 +300,7 @@ export function UsageSettings() {
           )}
         </section>
       ))}
-      <p className="settings-note">Claude Code and Codex report limits with each reply, so numbers can be a few minutes old. Gemini CLI, Cursor Agent, Grok and OpenCode don't report limits to other apps.</p>
+      <p className="settings-note">Claude Code and Codex report limits with each reply, so numbers can be a few minutes old. Gemini CLI, Cursor Agent, Grok, OpenCode and fx don't report limits to other apps.</p>
     </div>
   );
 }
