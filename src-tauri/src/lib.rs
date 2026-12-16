@@ -146,6 +146,11 @@ async fn chat_history(tool: String, dir: Option<String>, cwd: String, id: String
 }
 
 #[tauri::command]
+async fn chat_context(tool: String, dir: Option<String>, cwd: String, id: String) -> Value {
+    tauri::async_runtime::spawn_blocking(move || chat::context(&tool, dir, &cwd, &id)).await.unwrap_or(Value::Null)
+}
+
+#[tauri::command]
 fn codex_models(dir: Option<String>) -> Value {
     chat::codex_models(dir)
 }
@@ -374,20 +379,20 @@ async fn git_commits_since(root: String, base: String) -> Result<Vec<String>, St
 }
 // Async so they run off the main thread, which creating the webview needs.
 #[tauri::command]
-async fn browser_open(app: AppHandle, webview: tauri::Webview, url: String, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
-    browser::open(&app, webview.label(), &url, x, y, width, height)
+async fn browser_open(app: AppHandle, webview: tauri::Webview, url: String, x: f64, y: f64, width: f64, height: f64, slot: Option<String>) -> Result<(), String> {
+    browser::open(&app, webview.label(), browser::Slot::from(slot.as_deref())?, &url, x, y, width, height)
 }
 #[tauri::command]
-async fn browser_bounds(app: AppHandle, webview: tauri::Webview, x: f64, y: f64, width: f64, height: f64, visible: bool) -> Result<(), String> {
-    browser::bounds(&app, webview.label(), x, y, width, height, visible)
+async fn browser_bounds(app: AppHandle, webview: tauri::Webview, x: f64, y: f64, width: f64, height: f64, visible: bool, slot: Option<String>) -> Result<(), String> {
+    browser::bounds(&app, webview.label(), browser::Slot::from(slot.as_deref())?, x, y, width, height, visible)
 }
 #[tauri::command]
-async fn browser_command(app: AppHandle, webview: tauri::Webview, action: String) -> Result<(), String> {
-    browser::command(&app, webview.label(), &action)
+async fn browser_command(app: AppHandle, webview: tauri::Webview, action: String, slot: Option<String>) -> Result<(), String> {
+    browser::command(&app, webview.label(), browser::Slot::from(slot.as_deref())?, &action)
 }
 #[tauri::command]
-async fn browser_close(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
-    browser::close(&app, webview.label())
+async fn browser_close(app: AppHandle, webview: tauri::Webview, slot: Option<String>) -> Result<(), String> {
+    browser::close(&app, webview.label(), browser::Slot::from(slot.as_deref())?)
 }
 #[tauri::command]
 async fn gh_run(cwd: String, args: Vec<String>, config: Option<String>) -> Result<String, String> {
@@ -847,6 +852,7 @@ pub fn run() {
             chat_write,
             chat_kill,
             chat_history,
+            chat_context,
             attachment_save,
             attachment_image,
             codex_models,

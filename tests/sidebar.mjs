@@ -33,13 +33,21 @@ await p.keyboard.press('Enter');
 await p.locator('.agent-row', { hasText: 'API work' }).waitFor();
 if (process.env.DESK_SCREENSHOT) { await p.locator('.agent-row', { hasText: 'API work' }).click({ button: 'right' }); await p.screenshot({ path: process.env.DESK_SCREENSHOT.replace('.png', '-menu.png'), clip: { x: 0, y: 0, width: 520, height: 400 } }); await p.keyboard.press('Escape'); }
 
-// Same sidebar in chat view; a terminal row brings you back to the terminal view.
-await p.getByRole('radio', { name: 'Chat view' }).click().catch(async () => p.locator('.view-switch button').nth(1).click());
-await p.locator('.agent-sidebar').waitFor();
+// One tab strip: a chat (⌘N) sits beside the CLI tabs; sidebar rows focus their tab.
+assert.equal(await p.locator('.view-switch').count(), 0, 'no chat/terminal switch');
+await p.keyboard.press('Meta+n'); await p.waitForTimeout(300);
+await p.locator('.chat-pane').waitFor();
+assert.equal(await p.locator('.tabbar .tab').count(), 3, 'two CLI tabs and a chat in one strip');
+assert.equal(await p.locator('.tabbar .tab .tab-chat-icon').count(), 1, 'the chat tab is marked as a chat');
 await p.locator('.agent-row', { hasText: 'API work' }).click();
-await p.locator('.chat-main').waitFor({ state: 'detached' });
-await p.locator('.workspace').waitFor();
-assert.equal(await p.getByRole('radio', { name: 'Terminal view' }).getAttribute('aria-checked'), 'true', 'back in the terminal view');
+await p.locator('.chat-pane').waitFor({ state: 'hidden' });
+assert.equal(await p.locator('.tabbar .tab.is-active').getAttribute('title').then((t) => t.startsWith('Codex')), true, 'its CLI tab is focused');
+await p.locator('.tabbar .tab', { has: p.locator('.tab-chat-icon') }).click();
+await p.locator('.chat-pane').waitFor();
+// The "+" menu offers chats, CLI tabs and a shell together.
+await p.locator('.new-tab').click();
+for (const name of ['New Claude Code chat', 'New Codex CLI tab', 'New shell tab']) await p.getByRole('menuitem', { name }).waitFor();
+await p.keyboard.press('Escape');
 assert.deepEqual(errors, []);
 await b.close();
-console.log('PASS sidebar: one sidebar in both views, terminal agents as rows, open/rename/delete on each row, rows open where they live');
+console.log('PASS sidebar: one sidebar, terminal agents and chats as rows, open/rename/delete on each row, one tab strip for chats and CLI tabs');

@@ -52,6 +52,11 @@ try {
     { name: "github", command: "npx", args: ["-y", "@modelcontextprotocol/server-github"], env: [{ name: "LOG", value: "warn" }] },
     { type: "http", name: "docs", url: "https://mcp.example.com/mcp", headers: [] },
   ]);
+  // fx takes only absolute commands: a bare one goes through a login shell.
+  assert.deepEqual(mcp.acpMcpServers([server(), server({ name: "abs", command: "/usr/local/bin/srv", args: [] })], true).map((s) => [s.command, s.args]), [
+    ["/bin/sh", ["-lc", 'exec "$0" "$@"', "npx", "-y", "@modelcontextprotocol/server-github"]],
+    ["/usr/local/bin/srv", []],
+  ]);
 
   // Keys: placeholders the backend fills in.
   assert.deepEqual(mcp.secretEnv([server()]), { GITHUB_TOKEN: "desk-secret:mcp-abc123-GITHUB_TOKEN" });
@@ -67,11 +72,11 @@ try {
 
   // Rules: who sees AGENTS.md, and what Link all would do.
   const by = (files) => Object.fromEntries(rules.ruleStatus(files).map((r) => [r.tool, r.sees]));
-  assert.deepEqual(by({ "AGENTS.md": null, "CLAUDE.md": "rules", "GEMINI.md": null }), { codex: false, cursor: false, opencode: false, claude: false, gemini: false });
+  assert.deepEqual(by({ "AGENTS.md": null, "CLAUDE.md": "rules", "GEMINI.md": null }), { codex: false, cursor: false, opencode: false, fx: false, claude: false, gemini: false });
   assert.deepEqual(rules.linkPlan({ "AGENTS.md": null, "CLAUDE.md": "x", "GEMINI.md": null }), [], "nothing to link without AGENTS.md");
 
   const fresh = { "AGENTS.md": "# Rules\n", "CLAUDE.md": null, "GEMINI.md": null };
-  assert.deepEqual(by(fresh), { codex: true, cursor: true, opencode: true, claude: false, gemini: false });
+  assert.deepEqual(by(fresh), { codex: true, cursor: true, opencode: true, fx: true, claude: false, gemini: false });
   assert.deepEqual(rules.linkPlan(fresh), [{ file: "CLAUDE.md", action: "create", text: "@AGENTS.md\n" }, { file: "GEMINI.md", action: "create", text: "@./AGENTS.md\n" }]);
 
   // A file with its own content only ever gets one line appended.

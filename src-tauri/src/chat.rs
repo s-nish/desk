@@ -274,6 +274,45 @@ pub fn history(tool: &str, dir: Option<String>, cwd: &str, id: &str) -> Value {
     json!({ "records": records, "truncated": truncated })
 }
 
+/// How full a conversation's context window is, from the end of its session file:
+/// Codex's last `token_count` event, or Claude Code's last assistant message usage.
+/// `{ used, window }`; `window` is 0 when the file doesn't say (Claude Code).
+pub fn context(tool: &str, dir: Option<String>, cwd: &str, id: &str) -> Value {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Value::Null;
+    }
+    let path = if tool == "claude" { claude_file(&dir, cwd, id) } else { codex_file(&dir, id) };
+    let Some((lines, _)) = path.as_deref().and_then(tail_lines) else { return Value::Null };
+    for line in lines.iter().rev() {
+        if tool == "claude" {
+            if !line.contains("\"type\":\"assistant\"") || line.contains("\"isSidechain\":true") || !line.contains("\"usage\"") {
+                continue;
+            }
+            let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+            let u = &record["message"]["usage"];
+            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            let used = n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens") + n("output_tokens");
+            if used == 0 {
+                continue;
+            }
+            return json!({ "used": used, "window": 0, "model": record["message"]["model"] });
+        } else {
+            if !line.contains("\"token_count\"") || !line.contains("\"last_token_usage\"") {
+                continue;
+            }
+            let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+            let info = &record["payload"]["info"];
+            let used = info["last_token_usage"]["total_tokens"].as_u64().unwrap_or(0);
+            let window = info["model_context_window"].as_u64().unwrap_or(0);
+            if used == 0 {
+                continue;
+            }
+            return json!({ "used": used, "window": window });
+        }
+    }
+    Value::Null
+}
+
 /// Models Codex offers in its picker, from the catalog it caches in the account
 /// folder. Read only; empty when Codex hasn't fetched one yet.
 pub fn codex_models(dir: Option<String>) -> Value {

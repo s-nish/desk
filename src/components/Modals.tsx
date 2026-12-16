@@ -215,6 +215,7 @@ function SignIn({ accountId }: { accountId: string }) {
     cursor: "Cursor Agent's login runs below. Finish in the browser, then close this window.",
     grok: "Grok opens below and signs you in through the browser. Finish there, then close this window.",
     opencode: "opencode auth login runs below. Pick a provider and finish signing in, then close this window.",
+    fx: "fx opens below. Type /login, pick a provider (AI Gateway, ChatGPT, Grok or Google) and finish signing in, then close this window.",
   };
   const how = (INSTALL[account.kind] ? "If it isn't installed yet, Desk installs it first. " : "") + HOW[account.kind];
 
@@ -284,17 +285,24 @@ function Prompt({ modal }: { modal: Extract<Modal, { kind: "prompt" }> }) {
 }
 
 function Confirm({ modal }: { modal: Extract<Modal, { kind: "confirm" }> }) {
-  const run = (fn?: () => void) => {
+  const [checked, setChecked] = useState(false);
+  const run = (fn?: (checked?: boolean) => void) => {
     close();
-    fn?.();
+    fn?.(checked);
   };
   return (
     <Shell title={modal.title}>
       <div className="modal-body">
         <p className="modal-text" style={{ whiteSpace: "pre-line" }}>{modal.body}</p>
+        {modal.check && (
+          <label className="modal-check">
+            <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+            <span><strong>{modal.check.label}</strong>{modal.check.hint && <small>{modal.check.hint}</small>}</span>
+          </label>
+        )}
         <footer className="modal-foot">
           {modal.alt && (
-            <button className="btn is-left" onClick={() => run(modal.onAlt)}>
+            <button className="btn is-left" onClick={() => run(modal.onAlt && (() => modal.onAlt!()))}>
               {modal.alt}
             </button>
           )}

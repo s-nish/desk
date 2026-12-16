@@ -1,5 +1,5 @@
 // One set of project rules for every agent. AGENTS.md is the real file; Codex,
-// Cursor and OpenCode read it already. Claude Code and Gemini CLI get a pointer
+// Cursor, OpenCode and fx read it already. Claude Code and Gemini CLI get a pointer
 // (an @import line), never a copy, so nothing drifts. Desk never rewrites a
 // file you wrote: it creates a missing pointer file or appends one line.
 
@@ -14,6 +14,7 @@ export const READERS: Partial<Record<Agent, Reader>> = {
   codex: { file: RULES, pointer: null },
   cursor: { file: RULES, pointer: null },
   opencode: { file: RULES, pointer: null },
+  fx: { file: RULES, pointer: null },
   claude: { file: "CLAUDE.md", pointer: "@AGENTS.md" },
   gemini: { file: "GEMINI.md", pointer: "@./AGENTS.md" },
 };

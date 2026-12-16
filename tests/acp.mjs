@@ -82,6 +82,14 @@ check("text after a tool call starts a new reply", () => {
 
 check("sign-in errors say how to sign in", () => {
   assert.match(acp.startError("cursor", "Cursor Agent", Object.assign(new Error("Authentication required"), { code: -32000 })), /cursor-agent login/);
+  assert.match(acp.startError("fx", "fx", Object.assign(new Error("Authentication required"), { code: -32000 })), /\/login/);
+});
+
+check("fx gets its permission mode as a launch flag", () => {
+  assert.deepEqual(acp.acpCommand("fx", "full-access"), ["fx", "acp", "--permission-mode", "full-access"]);
+  assert.deepEqual(acp.acpCommand("fx", ""), ["fx", "acp"]);
+  assert.deepEqual(acp.acpCommand("fx", "bogus; rm"), ["fx", "acp"]);
+  assert.deepEqual(acp.acpCommand("opencode", "auto"), ["opencode", "acp"]);
 });
 
 if (failures.length) {

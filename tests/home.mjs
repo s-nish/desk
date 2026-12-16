@@ -30,16 +30,15 @@ try {
   assert.equal(await sw.getAttribute('aria-checked'), 'false');
   await sw.click();
 
-  // Chat view: closing the last tab leaves no tab and shows Home (no blank chat respawns).
-  await page.getByRole('radio', { name: 'Chat view' }).click().catch(async () => page.locator('.view-switch button').nth(1).click());
+  // A chat is a tab; closing the last tab leaves no tab and shows Home (no blank chat respawns).
   await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
-  await page.locator('.chat-tab').first().waitFor();
-  while (await page.locator('.chat-tab').count()) {
-    await page.locator('.chat-tab .chat-tab-close').first().click();
+  await page.locator('.chat-pane').first().waitFor();
+  while (await page.locator('.tabbar .tab').count()) {
+    await page.locator('.tabbar .tab .tab-close').first().click();
   }
   await page.waitForTimeout(500);
-  assert.equal(await page.locator('.chat-tab').count(), 0, 'all chat tabs closed');
-  await page.locator('.chat-main .home').waitFor();
+  assert.equal(await page.locator('.tabbar .tab').count(), 0, 'all tabs closed');
+  await page.locator('.stage .home').waitFor();
   await page.screenshot({ path: `${shots}/desk-chat-home.png` });
 
   // Light pixel theme.
@@ -51,7 +50,6 @@ try {
   await page.screenshot({ path: `${shots}/desk-electric-light.png` });
 
   // Sidebar project row: no account pills; clicking the selected project folds its conversations.
-  await page.getByRole('radio', { name: 'Terminal view' }).click().catch(async () => page.locator('.view-switch button').first().click());
   assert.equal(await page.locator('.sidebar .pill, .project-accounts, .project-sessions-toggle').count(), 0, 'no account pills or Conversations row');
   const row = page.locator('.sidebar .project').first();
   const before = await row.getAttribute('aria-expanded');
@@ -107,7 +105,8 @@ try {
 
   // Adding a Gemini account: tells you Desk will install the CLI, and spawns nothing until you continue.
   const spawnsBefore = await page.evaluate(() => window.testCalls.filter((c) => c.cmd === 'pty_spawn').length);
-  await page.locator('.sidebar').getByRole('button', { name: 'Add account', exact: true }).click();
+  await page.locator('.dock-btn', { hasText: 'Accounts' }).click();
+  await page.locator('.side-panel').getByRole('button', { name: 'Add an account', exact: true }).click();
   await page.getByRole('radio', { name: 'Gemini CLI' }).click();
   await page.locator('.install-note', { hasText: 'npm install -g @google/gemini-cli' }).waitFor();
   assert.ok(await page.getByRole('button', { name: 'Install and sign in' }).isVisible());

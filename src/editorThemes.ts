@@ -46,6 +46,12 @@ export function editorPalette(id: EditorThemeId, isLight: boolean): EditorPalett
   const css = getComputedStyle(document.documentElement);
   const value = (name: string) => css.getPropertyValue(name).trim();
   const palette = { ...(isLight ? light : dark), background: value("--bg"), foreground: value("--text"), comment: value("--muted"), selection: value("--selection"), activeLine: value("--bg-hover"), dark: !isLight };
+  if (id === "desk" && document.documentElement.matches('[data-theme="christmas"], [data-theme="new-year"]')) {
+    for (const key of ["keyword", "string", "number", "function", "type", "property", "tag"] as const) {
+      palette[key] = value(`--syntax-${key}`);
+    }
+  }
+
   if (id === "mono") {
     for (const key of ["keyword", "string", "number", "function", "type", "property", "tag"] as const) palette[key] = value("--text-2");
   }

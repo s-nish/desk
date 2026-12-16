@@ -3,6 +3,8 @@ export const THEMES = [
   { id: "electric", name: "Electric", description: "Midnight black, electric blue, a touch of cantaloupe.", bg: "#02070A", surface: "#06121A", accent: "#0297DE", light: false },
   { id: "ember", name: "Ember", description: "Warm cantaloupe glow with blue sparks.", bg: "#0A0605", surface: "#130C0A", accent: "#FC734D", light: false },
   { id: "aurora", name: "Aurora", description: "Deep teal waves, a warm horizon.", bg: "#020B0A", surface: "#061512", accent: "#2DD4BF", light: false },
+  { id: "christmas", name: "Christmas", description: "Pine night, falling snow, Santa on the input bar.", bg: "#071A12", surface: "#0B2218", accent: "#FF4D5E", light: false },
+  { id: "new-year", name: "New Year", description: "Fireworks over a midnight harbor, gold on black.", bg: "#06080F", surface: "#0B0F1A", accent: "#FFC83D", light: false },
   { id: "electric-light", name: "Electric Light", description: "Clean white, sky blue, a touch of cantaloupe.", bg: "#FCFFFF", surface: "#F2F8FB", accent: "#0593C6", light: true },
   { id: "ember-light", name: "Ember Light", description: "Warm cream, cantaloupe pixels, a blue spark.", bg: "#FFFAF6", surface: "#FBF1EA", accent: "#B93C0B", light: true },
   { id: "aurora-light", name: "Aurora Light", description: "Pale mint, teal waves, a warm horizon.", bg: "#F7FDFB", surface: "#ECF8F4", accent: "#0F766E", light: true },
@@ -37,4 +39,4 @@ export type ThemeId = (typeof THEMES)[number]["id"];
 export const CLEAN_THEMES: ReadonlySet<string> = new Set(["carbon"]);
 
 /** Themes with the animated pixel backdrop, serif display type and pill buttons. */
-export const PIXEL_THEMES: ReadonlySet<string> = new Set(["electric", "electric-light", "ember", "ember-light", "aurora", "aurora-light", "snow", "onyx"]);
+export const PIXEL_THEMES: ReadonlySet<string> = new Set(["electric", "electric-light", "christmas", "new-year", "ember", "ember-light", "aurora", "aurora-light", "snow", "onyx"]);

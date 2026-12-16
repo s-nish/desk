@@ -9,7 +9,7 @@ import { ACCOUNT_COLORS, AGENTS, ENV_VAR, TOOL_LABEL, accountId, isChatTool, pro
 import { disposeTerminal } from "./terminals";
 import { disposeEditor, focusEditor, handleDiskChanges, openEditor, saveEditor, revealEditorLine } from "./editors";
 import { useTree } from "./tree";
-import { openSession } from "./chat";
+import { closeChat } from "./chat";
 import type { Account, AccountKind, Agent, AgentSession, FileTab, Project, SshConnection, TabTool, TerminalTab, Tool, Worktree } from "./types";
 import type { DropZone } from "./store";
 import type { SessionSpec } from "./terminals";
@@ -26,7 +26,7 @@ export const UNTRUSTED_CLAUDE_ARGS = ["--setting-sources", "user", "--strict-mcp
 /** Codex in someone else's checkout: a read-only sandbox, and it asks before running commands. */
 export const UNTRUSTED_CODEX_ARGS = ["-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="untrusted"'];
 
-const COMMAND: Record<TabTool, string | null> = { claude: "claude", codex: "codex", gemini: "gemini", cursor: inShell(CURSOR), grok: "grok", opencode: "opencode", shell: null };
+const COMMAND: Record<TabTool, string | null> = { claude: "claude", codex: "codex", gemini: "gemini", cursor: inShell(CURSOR), grok: "grok", opencode: "opencode", fx: "fx", shell: null };
 const SIGN_IN: Record<AccountKind, string> = {
   github: "gh auth login --hostname github.com",
   claude: "claude",
@@ -35,6 +35,8 @@ const SIGN_IN: Record<AccountKind, string> = {
   cursor: "if command -v cursor-agent >/dev/null 2>&1; then cursor-agent login; else agent login; fi",
   grok: "grok",
   opencode: "opencode auth login",
+  // `fx login` alone means Vercel; in fx, /login offers every provider.
+  fx: "fx",
 };
 
 /** How each CLI is found and, if missing, installed. Shown to the user before anything runs. */
@@ -46,6 +48,7 @@ export const INSTALL: Record<AccountKind, { bins: string[]; command: string; sou
   cursor: { bins: ["cursor-agent", "agent"], command: "curl https://cursor.com/install -fsS | bash", source: "cursor.com" },
   grok: { bins: ["grok"], command: "curl -fsSL https://x.ai/cli/install.sh | bash", source: "x.ai" },
   opencode: { bins: ["opencode"], command: "curl -fsSL https://opencode.ai/v2/install | bash", source: "opencode.ai" },
+  fx: { bins: ["fx"], command: "curl -fsSL https://fx.sh/setup.sh | bash", source: "fx.sh" },
 };
 
 /** Agents that can hold several accounts (their CLI reads a config-folder variable). */
@@ -112,7 +115,7 @@ export function openTerminal(projectId: string, tool: TabTool, opts: { accountId
 const SAFE_ID = /^[0-9a-zA-Z-]{8,64}$/;
 /** OpenCode's ids have underscores (`ses_…`). */
 const ACP_ID = /^[0-9a-zA-Z_-]{8,80}$/;
-const RESUME_FLAG: Partial<Record<TabTool, string>> = { cursor: "--resume", grok: "--resume", gemini: "--resume", opencode: "--session" };
+const RESUME_FLAG: Partial<Record<TabTool, string>> = { cursor: "--resume", grok: "--resume", gemini: "--resume", opencode: "--session", fx: "session resume" };
 
 /** Re-reads accounts at spawn time so restarts use the current folder for that account. */
 export async function terminalSpec(tabId: string): Promise<SessionSpec> {
@@ -312,11 +315,6 @@ export function projectForPath(path: string): Project | undefined {
 /** Opens a past conversation in a new tab, or shows the tab already running it. */
 export function resumeSession(session: AgentSession, fallbackProjectId: string) {
   const s = desk();
-  if (s.preferences.uiMode === "chat") {
-    const project = projectForPath(session.cwd) ?? s.projects.find((p) => p.id === fallbackProjectId);
-    if (project) openSession(session, rootProject(project));
-    return;
-  }
   const open = s.tabs.find((t) => t.type === "terminal" && (t.sessionId === session.id || t.resume === session.id) && t.status !== "exited");
   if (open) {
     s.selectTab(open.id);
@@ -332,14 +330,9 @@ export function resumeSession(session: AgentSession, fallbackProjectId: string) 
   });
 }
 
-/** Shows past conversations with the search box focused: the sidebar's in chat view, History otherwise. */
+/** Shows past conversations in History with its search box focused. */
 export function searchConversations() {
   const s = desk();
-  if (s.preferences.uiMode === "chat") {
-    if (!s.layout.sidebarOpen) s.setLayout({ sidebarOpen: true });
-    requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".chat-side-search input")?.focus());
-    return;
-  }
   s.setLayout({ filesOpen: true, panel: "sessions" });
   requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".sessions-search input")?.focus()));
 }
@@ -504,6 +497,30 @@ export function removeWorktree(project: Project) {
     danger: true,
     onConfirm: () => void run(false),
   });
+}
+
+/** Removes a worktree without asking, never forcing: one with uncommitted work stays, and
+ *  so does a branch with commits that aren't merged. */
+export async function removeWorktreeQuietly(project: Project): Promise<"removed" | "branch kept" | "dirty" | "failed"> {
+  const parent = rootProject(project);
+  if (parent === project) return "failed";
+  for (const t of desk().tabs.filter((t) => t.projectId === project.id && t.type === "terminal")) {
+    disposeTerminal(t.id);
+    desk().patchTab(t.id, { status: "exited", restored: true, busy: false });
+  }
+  try {
+    await ipc.gitWorktreeRemove(parent.path, project.path, false);
+  } catch (e) {
+    return /modified or untracked|--force/i.test(errorText(e)) ? "dirty" : "failed";
+  }
+  forgetProject(project.id);
+  if (!project.branch) return "removed";
+  try {
+    await ipc.gitBranchDelete(parent.path, project.branch);
+    return "removed";
+  } catch {
+    return "branch kept";
+  }
 }
 
 /** Drops a project and its tabs from Desk without asking. Folders stay on disk. */
@@ -702,6 +719,7 @@ export function closeTab(tabId: string) {
     });
     return;
   }
+  if (tab.type === "chat") return closeChat(tabId);
   if (tab.type === "terminal" && tab.sandboxId) void import("./sandbox/terminal").then((m) => m.endSandboxTerminal(tab));
   disposeTab(tabId);
 }

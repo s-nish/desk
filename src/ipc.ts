@@ -44,6 +44,8 @@ export const ipc = {
   attachmentSave: (name: string, data: string) => invoke<string>("attachment_save", { name, data }),
   attachmentImage: (path: string) => invoke<{ mediaType: string; data: string }>("attachment_image", { path }),
   codexModels: (dir: string | null) => invoke<{ id: string; label: string; description?: string; efforts?: string[]; defaultEffort?: string }[]>("codex_models", { dir }),
+  chatContext: (tool: string, dir: string | null, cwd: string, id: string) =>
+    invoke<{ used: number; window: number; model?: string } | null>("chat_context", { tool, dir, cwd, id }),
   chatHistory: (tool: string, dir: string | null, cwd: string, id: string) =>
     invoke<{ records: Record<string, unknown>[]; truncated: boolean }>("chat_history", { tool, dir, cwd, id }),
   ptySetBackground: (id: number, background: boolean) => invoke<void>("pty_set_background", { id, background }),
@@ -94,10 +96,10 @@ export const ipc = {
   gitBranches: (root: string) => invoke<string[]>("git_branches", { root }),
   gitWorktreePath: (root: string, branch: string) => invoke<string>("git_worktree_path", { root, branch }),
   gitWorktreeAdd: (root: string, branch: string, base: string) => invoke<string>("git_worktree_add", { root, branch, base }),
-  browserOpen: (url: string, x: number, y: number, width: number, height: number) => invoke<void>("browser_open", { url, x, y, width, height }),
-  browserBounds: (x: number, y: number, width: number, height: number, visible: boolean) => invoke<void>("browser_bounds", { x, y, width, height, visible }),
-  browserCommand: (action: "back" | "forward" | "reload" | "pick" | "unpick") => invoke<void>("browser_command", { action }),
-  browserClose: () => invoke<void>("browser_close"),
+  browserOpen: (url: string, x: number, y: number, width: number, height: number, slot?: "x") => invoke<void>("browser_open", { url, x, y, width, height, slot }),
+  browserBounds: (x: number, y: number, width: number, height: number, visible: boolean, slot?: "x") => invoke<void>("browser_bounds", { x, y, width, height, visible, slot }),
+  browserCommand: (action: "back" | "forward" | "reload" | "pick" | "unpick", slot?: "x") => invoke<void>("browser_command", { action, slot }),
+  browserClose: (slot?: "x") => invoke<void>("browser_close", { slot }),
   ghRun: (cwd: string, args: string[], config: string | null) => invoke<string>("gh_run", { cwd, args, config }),
   gitPush: (root: string, config: string | null) => invoke<void>("git_push", { root, config }),
   gitBranchStat: (root: string, base: string) => invoke<[number, number, number]>("git_branch_stat", { root, base }),

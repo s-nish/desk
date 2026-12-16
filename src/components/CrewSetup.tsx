@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronDown, Code, Compass, Folder, FolderPlus, Minus, Plus, ScanSearch } from "lucide-react";
+import { Check, ChevronDown, Code, Gauge, Compass, Folder, FolderPlus, Minus, Plus, ScanSearch } from "lucide-react";
 import { AGENTS, TOOL_LABEL, limitKey, projectTree, useDesk } from "../store";
 import { addProjectFromDialog, rootProject, untrustedPath } from "../actions";
 import { ipc } from "../ipc";
 import { probeAcpOptions } from "../chat";
 import { newCrewIcon, startCrew, type CrewPermission, type CrewRole, type CrewSeat } from "../crew";
 import { petFor } from "../crewPets";
-import { MAX_PARALLEL } from "../crewCore";
+import { LEAD_FLOOR, MAX_PARALLEL, pickLead } from "../crewCore";
 import { isAcpAgent } from "../acp";
 import { EFFORT_LABEL, choicesFor, useModelCatalogs } from "../modelChoices";
 import { PetPicker, PetTile, ShuffleButton } from "./CrewPet";
@@ -66,11 +66,24 @@ export function CrewSetup({ projectId }: { projectId?: string }) {
     const l = limits[limitKey(a.kind, a.dir)];
     return l?.session ? Math.max(0, Math.round(100 - l.session.used)) : null;
   };
-  // Lead: Claude Code if there is one (it follows the crew rules best), with the most room.
-  const [lead, setLead] = useState<CrewSeat | undefined>(() => {
-    const best = [...agentAccounts].sort((a, b) => (a.kind === "claude" ? 0 : 1) - (b.kind === "claude" ? 0 : 1) || (left(b) ?? 50) - (left(a) ?? 50))[0];
+  // Lead, until you pick one: by usage. Leading takes little, so it gets the account with the
+  // least 5-hour room that can still carry it, and the crew get the roomy ones (pickLead).
+  // Off: Claude Code if there is one (it follows the crew rules best), with the most room.
+  const [byUsage, setByUsage] = useState(true);
+  const autoLead = useMemo(() => {
+    const best = byUsage
+      ? agentAccounts.find((x) => x.id === pickLead(agentAccounts.map((a) => ({ id: a.id, kind: a.kind as Agent, left: left(a) })))?.id)
+      : [...agentAccounts].sort((a, b) => (a.kind === "claude" ? 0 : 1) - (b.kind === "claude" ? 0 : 1) || (left(b) ?? 50) - (left(a) ?? 50))[0];
     return best && seatOn(best);
-  });
+  }, [agentAccounts, limits, byUsage]);
+  const [leadPick, setLeadPick] = useState<CrewSeat>();
+  const lead = leadPick ?? autoLead;
+  const leadAccount = agentAccounts.find((a) => a.id === lead?.accountId);
+  const leadRoom = leadAccount ? left(leadAccount) : null;
+  const leadHint = leadPick || !byUsage ? "Plans and delegates"
+    : agentAccounts.length < 2 || leadRoom == null ? "Plans and delegates · picked by usage"
+    : leadRoom >= LEAD_FLOOR ? `Auto by usage · ${leadRoom}% of 5h left`
+    : `Auto · all low, most room (${leadRoom}% left)`;
   const [roles, setRoles] = useState<Partial<Record<CrewRole, CrewSeat>>>({});
   const [allowed, setAllowed] = useState<string[]>(agentAccounts.map((a) => a.id));
   const [parallel, setParallel] = useState(4);
@@ -79,9 +92,14 @@ export function CrewSetup({ projectId }: { projectId?: string }) {
   const blocked = (tool: Account["kind"]) => permission === "readonly" && isAcpAgent(tool as Agent);
   const usable = agentAccounts.filter((a) => allowed.includes(a.id) && !blocked(a.kind));
   const badRole = ROLES.find((r) => { const seat = roles[r.id]; return seat && blocked(seat.tool); });
-  const noGit = root && permission !== "readonly" && (git === "none" || git === "empty");
+  // Where crew make changes: each in its own worktree (needs Git with a commit) or all in the
+  // project folder. Until you choose, worktrees when the project can have them.
+  const [where, setWhere] = useState<"auto" | "folder" | "worktrees">("auto");
+  const gitReady = git === "ready";
+  const worktrees = where === "auto" ? gitReady : where === "worktrees";
+  const noGit = root && permission !== "readonly" && worktrees && (git === "none" || git === "empty");
   const ready = !!root && !!lead && usable.length > 0 && !badRole && !noGit;
-  const problem = noGit ? `${root.name} ${git === "none" ? "isn't a Git repository" : "has no commits yet"}. Crew need a repository with a commit to make changes. Set that up first, or choose Read-only.` : badRole ? `${badRole.title}: ${TOOL_LABEL[roles[badRole.id]!.tool]} can't be read-only. Pick Claude Code or Codex.` : !usable.length ? "Let the lead use at least one account." : "";
+  const problem = noGit ? `${root.name} ${git === "none" ? "isn't a Git repository" : "has no commits yet"}. Worktrees need a repository with a commit. Choose Project folder, or set up Git first.` : badRole ? `${badRole.title}: ${TOOL_LABEL[roles[badRole.id]!.tool]} can't be read-only. Pick Claude Code or Codex.` : !usable.length ? "Let the lead use at least one account." : "";
   const toggle = (id: string) => setAllowed((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
 
   const pickProject = (at: Element) => openMenu(at, [
@@ -101,10 +119,9 @@ export function CrewSetup({ projectId }: { projectId?: string }) {
   ]);
 
   const submit = () => {
-    if (!ready || !lead || (git === "checking" && permission !== "readonly")) return;
+    if (!ready || !lead || (git === "checking" && permission !== "readonly" && worktrees)) return;
     const desk = useDesk.getState();
-    if (desk.preferences.uiMode !== "chat") desk.setPreferences({ uiMode: "chat" });
-    startCrew({ projectId: root.id, lead, roles, allowed: usable.map((a) => a.id), maxParallel: parallel, permission, icon });
+    startCrew({ projectId: root.id, lead, roles, allowed: usable.map((a) => a.id), maxParallel: parallel, permission, icon, worktrees: permission === "readonly" ? true : worktrees, byUsage });
     desk.setModal(null);
   };
 
@@ -127,6 +144,15 @@ export function CrewSetup({ projectId }: { projectId?: string }) {
                 {root && <small className="crew-path">{root.path}</small>}
               </span>
             </div>
+            {permission !== "readonly" && (
+              <div className="crew-setting is-stacked">
+                <span className="crew-setting-text"><strong>Crew work in</strong><small>{worktrees ? "Each crew member gets its own branch and worktree, so parallel work never collides. You review and merge." : "Everyone edits the project folder directly. No Git needed; the lead keeps crew on separate files."}</small></span>
+                <div className="crew-seg" role="radiogroup" aria-label="Crew work in">
+                  <button type="button" role="radio" aria-checked={!worktrees} className={!worktrees ? "is-on" : ""} onClick={() => setWhere("folder")}>Project folder</button>
+                  <button type="button" role="radio" aria-checked={worktrees} className={worktrees ? "is-on" : ""} disabled={!!root && git !== "ready" && git !== "checking"} title={!root || gitReady ? undefined : `${root.name} ${git === "none" ? "isn't a Git repository" : "has no commits yet"}`} onClick={() => setWhere("worktrees")}>New worktrees</button>
+                </div>
+              </div>
+            )}
             <div className="crew-seat is-icon">
               <PetTile pet={petFor(icon, "")} />
               <span className="crew-setting-text"><strong>Icon</strong><small>{petFor(icon, "").name}</small></span>
@@ -136,7 +162,11 @@ export function CrewSetup({ projectId }: { projectId?: string }) {
           </div>
 
           <div className="crew-panel">
-            <SeatRow title="Lead" hint="Plans and delegates" icon={<Compass size={14} />} seat={lead} accounts={agentAccounts} left={left} onChange={(seat) => seat && setLead(seat)} />
+            <div className="crew-setting">
+              <span className="crew-setting-text"><strong>Pick by usage</strong><small>{byUsage ? "The lead takes the tightest account that can still lead; crew get the roomiest ones (5h limit)." : "Off: Claude Code with the most room leads, and crew go wherever the lead puts them."}</small></span>
+              <button type="button" role="switch" aria-checked={byUsage} aria-label="Pick by usage" className={"toggle-track" + (byUsage ? " is-on" : "")} onClick={() => setByUsage((v) => !v)}><span /></button>
+            </div>
+            <SeatRow title="Lead" hint={leadHint} icon={<Compass size={14} />} seat={lead} accounts={agentAccounts} left={left} auto={byUsage ? { on: !leadPick, pick: () => setLeadPick(undefined) } : undefined} onChange={(seat) => seat && setLeadPick(seat)} />
             {ROLES.map((r) => (
               <SeatRow key={r.id} title={r.title} hint={r.hint} icon={r.icon} optional seat={roles[r.id]} accounts={agentAccounts.filter((a) => !blocked(a.kind))} left={left}
                 onChange={(seat) => setRoles((all) => ({ ...all, [r.id]: seat }))} />
@@ -190,7 +220,7 @@ export function CrewSetup({ projectId }: { projectId?: string }) {
 }
 
 /** One job: who does it, on which model, thinking how hard. An optional one can be left to the lead. */
-function SeatRow({ title, hint, icon, seat, accounts, left, optional, onChange }: {
+function SeatRow({ title, hint, icon, seat, accounts, left, optional, auto, onChange }: {
   title: string;
   hint: string;
   icon: React.ReactNode;
@@ -198,6 +228,8 @@ function SeatRow({ title, hint, icon, seat, accounts, left, optional, onChange }
   accounts: Account[];
   left: (a: Account) => number | null;
   optional?: boolean;
+  /** Desk picks the account by usage until you choose one. */
+  auto?: { on: boolean; pick(): void };
   onChange: (seat: CrewSeat | undefined) => void;
 }) {
   const account = useDesk((s) => s.accounts.find((a) => a.id === seat?.accountId));
@@ -206,11 +238,12 @@ function SeatRow({ title, hint, icon, seat, accounts, left, optional, onChange }
 
   const pickAccount = (at: Element) => openMenu(at, [
     ...(optional ? [{ label: "Lead decides", checked: !seat, onSelect: () => onChange(undefined) }, { separator: true }] : []),
+    ...(auto ? [{ label: "Auto, by 5h usage", hint: "Tightest account that can lead; crew get the roomy ones", icon: <Gauge size={14} />, checked: auto.on, onSelect: auto.pick }, { separator: true }] : []),
     ...accounts.map((a) => ({
       label: accountName(a),
       hint: left(a) != null ? `${left(a)}% left` : undefined,
       icon: <ToolLogo tool={a.kind as Agent} size={14} />,
-      checked: a.id === seat?.accountId,
+      checked: !auto?.on && a.id === seat?.accountId,
       onSelect: () => onChange(seatOn(a)),
     })),
   ]);

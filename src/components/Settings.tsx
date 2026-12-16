@@ -41,7 +41,7 @@ const INTRO: Record<string, string> = {
   workspace: "Keep what you need. Give your work room to breathe.",
   alerts: "Know when Claude Code or Codex finishes, or needs an answer, while you're looking at something else.",
   notch: "Your agents beside the camera. See what's working, answer a permission question, or reply, without leaving the app you're in.",
-  accounts: "Claude Code, Codex, Gemini CLI, Cursor Agent, Grok and OpenCode accounts, used across your projects.",
+  accounts: "Claude Code, Codex, Gemini CLI, Cursor Agent, Grok, OpenCode and fx accounts, used across your projects.",
   usage: "How much of each plan's limits you've used, or have left, and when they reset.",
   phone: "Your agents on your phone, over your own tailnet.",
   agents: "Write the rules and add MCP servers once; every agent gets them.",
@@ -143,14 +143,13 @@ export function Settings({ initial, provider }: { initial?: string; provider?: P
           <Row label="Interface density" description="How much space the sidebar uses."><Choice label="Interface density" value={preferences.density} options={[["comfortable", "Comfortable"], ["compact", "Compact"]]} onChange={(density) => setPreferences({ density })} /></Row>
           <Row label="Editor & terminal text" description="Applies immediately to open files and sessions."><select aria-label="Editor and terminal text size" value={preferences.fontSize} onChange={(e) => setPreferences({ fontSize: Number(e.target.value) })}>{[11, 12, 13, 14, 15, 16, 18, 20].map((size) => <option key={size} value={size}>{size} px</option>)}</select></Row>
           <Toggle label="Colored account indicators" description="Use account colors in tabs and sidebar chips. Off keeps the interface neutral." checked={preferences.accountColors} onChange={() => setPreferences({ accountColors: !preferences.accountColors })} />
-          <Toggle label="Animated background" description="Let the pixel waves on Home and in the sidebar roll gently, on every theme except Carbon. Off shows them still. Also in the sidebar footer." checked={preferences.animatedBackground} onChange={() => setPreferences({ animatedBackground: !preferences.animatedBackground })} />
+          <Toggle label="Animated background" description="Animate the pixel backdrop on Home and in the sidebar footer. Turn it off for a still scene. Carbon has no backdrop." checked={preferences.animatedBackground} onChange={() => setPreferences({ animatedBackground: !preferences.animatedBackground })} />
           <Toggle label="Reduce interface motion" description="Keep Desk’s controls still. System accessibility preferences are also respected." checked={preferences.reduceMotion} onChange={() => setPreferences({ reduceMotion: !preferences.reduceMotion })} />
         </div>
         <button className="text-button" onClick={() => setPreferences({ theme: DEFAULT_PREFERENCES.theme, density: DEFAULT_PREFERENCES.density, fontSize: DEFAULT_PREFERENCES.fontSize, accountColors: DEFAULT_PREFERENCES.accountColors, reduceMotion: DEFAULT_PREFERENCES.reduceMotion, animatedBackground: DEFAULT_PREFERENCES.animatedBackground, accentColor: DEFAULT_PREFERENCES.accentColor, corners: DEFAULT_PREFERENCES.corners })}><RotateCcw size={12} />Reset appearance</button>
       </>}
       {section === "chat" && <>
         <div className="settings-card">
-          <Row label="Agent view" description="Terminal shows each agent as its own command line. Chat draws the same conversation as messages. Both run the same CLI with the same accounts and history; nothing goes through a proxy."><Choice label="Agent view" value={preferences.uiMode} options={[["terminal", "Terminal"], ["chat", "Chat"]]} onChange={(uiMode) => setPreferences({ uiMode })} /></Row>
           <Row label="Message text" description="Size of messages and replies."><select aria-label="Message text size" value={preferences.chatFontSize} onChange={(e) => setPreferences({ chatFontSize: Number(e.target.value) })}>{[13, 14, 15, 16, 17].map((size) => <option key={size} value={size}>{size} px</option>)}</select></Row>
           <Row label="Reading width" description="How wide the conversation runs on a big window."><Choice label="Reading width" value={preferences.chatWidth} options={[["narrow", "Narrow"], ["comfortable", "Comfortable"], ["wide", "Wide"]]} onChange={(chatWidth) => setPreferences({ chatWidth })} /></Row>
           <Toggle label="Show tool output open" description="Commands and file reads show their output without a click." checked={preferences.chatToolsOpen} onChange={() => setPreferences({ chatToolsOpen: !preferences.chatToolsOpen })} />

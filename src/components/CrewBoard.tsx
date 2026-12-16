@@ -1,17 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUp, Check, ChevronDown, CircleAlert, CircleCheck, CircleDashed, CircleX, Compass, ExternalLink, GitBranch, GitMerge, Square, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleX, Compass, ExternalLink, GitBranch, GitMerge, Square, Users, X } from "lucide-react";
 import { TOOL_LABEL, useDesk } from "../store";
 import { mergeWorktree, rootProject } from "../actions";
 import { ipc } from "../ipc";
-import { answer, enqueue, send, stop, useChats, type Chat } from "../chat";
-import { endCrew, openCrew, peek, peekMember, resumeMember, setCrewPermission, useCrewActivity, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { answer, enqueue, modelSummary, send, sendQueuedNow, stop, unqueue, useChats, type Chat } from "../chat";
+import { crewWorktrees, deleteCrew, openCrew, peek, peekMember, resumeMember, setCrewPermission, setGroupOpen, useCrewActivity, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
 import { CREW_PERMISSION_LABEL } from "../crewCore";
 import { openMenu } from "./Menu";
 import { petFor } from "../crewPets";
 import { PetIcon, PetTile } from "./CrewPet";
 import { DotLoader } from "./DotLoader";
 import { ToolLogo } from "./ToolLogo";
-import { Item } from "./Chat";
+import { CrewTimeline } from "./CrewTimeline";
+import { ContextRing, Item } from "./Chat";
 import type { Project } from "../types";
 
 type State = CrewMember["state"];
@@ -33,14 +34,23 @@ function since(ms: number) {
 export function openChatTab(chatId: string | null) {
   if (!chatId) return;
   const desk = useDesk.getState();
-  if (desk.preferences.uiMode !== "chat") desk.setPreferences({ uiMode: "chat" });
   useChats.getState().select(chatId);
   const chat = useChats.getState().chats[chatId];
   if (chat) desk.selectProject(chat.projectId);
 }
 
 export function confirmRemoveCrew(crew: Crew, name: string) {
-  useDesk.getState().setModal({ kind: "confirm", title: `Remove “${name}”?`, body: "Running crew members are stopped. Saved conversations, branches and worktrees stay.", confirm: "Remove crew", danger: true, onConfirm: () => endCrew(crew.leadId) });
+  const chatsCount = 1 + crew.members.filter((m) => m.chatId || m.sessionId).length;
+  const trees = crewWorktrees(crew);
+  useDesk.getState().setModal({
+    kind: "confirm",
+    title: `Delete “${name}”?`,
+    body: `Running crew members are stopped. The lead's chat and ${chatsCount - 1 ? `all ${chatsCount - 1} crew member chat${chatsCount === 2 ? "" : "s"}` : "its crew's chats"} close and leave the sidebar and History. Claude Code and Codex transcripts move to the Trash, so you can put them back.`,
+    ...(trees.length ? { check: { label: `Also remove its ${trees.length} worktree${trees.length === 1 ? "" : "s"} and branch${trees.length === 1 ? "" : "es"}`, hint: `${trees.map((p) => p.branch ?? p.name).join(", ")}. Any with uncommitted work, or commits that aren't merged, are kept.` } } : {}),
+    confirm: "Delete crew",
+    danger: true,
+    onConfirm: (checked) => void deleteCrew(crew.leadId, !!checked),
+  });
 }
 
 export function StateIcon({ state, size = 13 }: { state: State; size?: number }) {
@@ -128,19 +138,23 @@ function CrewCard({ crew, active }: { crew: Crew; active: boolean }) {
         : <button className="crew-permission" aria-label={`Permissions: ${CREW_PERMISSION_LABEL[crew.permission]}`} title="What the lead and crew may do. Read-only members stay read-only." onClick={(e) => openMenu(e.currentTarget, (["full", "auto", "ask"] as const).map((p) => ({ label: CREW_PERMISSION_LABEL[p], checked: p === crew.permission, onSelect: () => setCrewPermission(crew.leadId, p) })))}>
           {CREW_PERMISSION_LABEL[crew.permission]}<ChevronDown size={11} />
         </button>}
-      <button className="icon-btn" aria-label="Remove this crew" title="Remove this crew" onClick={() => confirmRemoveCrew(crew, name)}><X size={13} /></button>
+      <button className="icon-btn" aria-label="Delete this crew" title="Delete this crew" onClick={() => confirmRemoveCrew(crew, name)}><X size={13} /></button>
     </header>
     {total > 0 && <div className="crew-progress" title={`${done} of ${total} done`}>
       <span className="crew-progress-bar"><i style={{ width: `${(done / total) * 100}%` }} /></span>
       <small>{done}/{total} done{needs ? <> · <b>{needs} need{needs === 1 ? "s" : ""} you</b></> : null}</small>
     </div>}
+    <CrewTimeline crew={crew} />
     {crew.members.length === 0 && <p className="crew-note">{crew.fresh ? "Tell the lead what you need. Its crew shows up here." : "Crew show up here when the lead starts them."}</p>}
     {GROUPS.map((g) => {
       const members = crew.members.filter((m) => g.states.includes(m.state));
       if (!members.length) return null;
-      return <div key={g.id} className={"crew-group is-" + g.id}>
-        <h4>{g.label}<span>{members.length}</span></h4>
-        {members.map((m) => <MemberRow key={m.name} member={m} leadId={crew.leadId} />)}
+      const open = !crew.closedGroups?.includes(g.id);
+      return <div key={g.id} className={"crew-group is-" + g.id + (open ? "" : " is-closed")}>
+        <h4><button className="crew-group-toggle" aria-expanded={open} onClick={() => setGroupOpen(crew.leadId, g.id, !open)}>
+          <ChevronRight size={12} className="crew-group-chev" />{g.label}<span>{members.length}</span>
+        </button></h4>
+        {open && members.map((m) => <MemberRow key={m.name} member={m} leadId={crew.leadId} />)}
       </div>;
     })}
   </section>;
@@ -151,10 +165,13 @@ function MemberRow({ member: m, leadId }: { member: CrewMember; leadId: string }
   const asking = chat?.items.find((i) => i.kind === "approval" && i.state === "pending");
   const { stat, project } = useStat(m);
   const canResume = (m.state === "interrupted" || m.state === "stopped" || m.state === "failed") && !!m.sessionId;
+  useChats((s) => s.codexModels);
+  const spec = modelSummary(chat ?? { tool: m.tool, model: m.model, effort: m.effort, accountId: m.accountId, projectId: m.projectId ?? "" }, { model: m.model, effort: m.effort });
   return <div className={"crew-member is-" + m.state} role="button" tabIndex={0} onClick={() => peekMember(leadId, m.name)} onKeyDown={(e) => e.key === "Enter" && peekMember(leadId, m.name)} title={`${m.task}\n\nClick to see its chat`}>
     <StateIcon state={m.state} />
     <span className="crew-member-main">
       <span className="crew-member-name"><ToolLogo tool={m.tool} size={11} /><strong>{m.name}</strong><small>{m.role ? ROLE_LABEL[m.role] : TOOL_LABEL[m.tool]}</small><span className="crew-grow" /><small className="crew-time">{since(m.startedAt)}</small></span>
+      <small className="crew-spec" title={`${TOOL_LABEL[m.tool]} · ${spec.model} · ${spec.effort}`}>{spec.model}<span aria-hidden="true">·</span>{spec.effort}{chat && <ContextRing chat={chat} size={12} label />}</small>
       {asking?.kind === "approval" && chat ? (
         <span className="crew-ask" onClick={(e) => e.stopPropagation()}>
           <small>Wants to use <b>{asking.tool}</b>{asking.summary ? `: ${asking.summary}` : ""}</small>
@@ -195,11 +212,14 @@ function Peek({ chat }: { chat: Chat }) {
     setText("");
   };
   const busy = chat.status !== "idle";
+  useChats((s) => s.codexModels);
+  const spec = modelSummary(chat, member ? { model: member.model, effort: member.effort } : undefined);
   return <div className="crew-peek">
     <header className="crew-peek-head">
       <button className="icon-btn" aria-label="Back to the crew" title="Back to the crew" onClick={() => peek(null)}><ArrowLeft size={14} /></button>
       <ToolLogo tool={chat.tool} size={13} />
-      <span className="crew-peek-title"><strong>{member?.name ?? chat.title}</strong><small>{member && <StateIcon state={member.state} size={10} />}{member ? STATE_LABEL[member.state] : TOOL_LABEL[chat.tool]}{member?.branch ? ` · ${member.branch}` : ""}</small></span>
+      <span className="crew-peek-title"><strong>{member?.name ?? chat.title}</strong><small>{member && <StateIcon state={member.state} size={10} />}{member ? STATE_LABEL[member.state] : TOOL_LABEL[chat.tool]}{` · ${spec.model} · ${spec.effort}`}{member?.branch ? ` · ${member.branch}` : ""}</small></span>
+      <ContextRing chat={chat} size={14} />
       {busy && <button className="icon-btn" aria-label="Stop" title="Stop" onClick={() => stop(chat.id)}><Square size={11} /></button>}
       <button className="icon-btn" aria-label="Open in a tab" title="Open in a tab" onClick={() => openChatTab(chat.id)}><ExternalLink size={13} /></button>
     </header>
@@ -216,6 +236,15 @@ function Peek({ chat }: { chat: Chat }) {
         {busy && <p className="chat-working"><DotLoader />{member ? activity(chat, member) : "Working…"}</p>}
       </div>
     </div>
+    {!!chat.queue?.length && <div className="chat-queue crew-peek-queue" aria-label="Queued messages">
+      <div className="chat-queue-head"><span>{busy ? "Queued · sends after this turn" : "Queued · paused"}</span></div>
+      {chat.queue.map((q, i) => <div key={q.id} className="chat-queue-row">
+        <span className="chat-queue-n">{i + 1}</span>
+        <span className="chat-queue-text" title={q.text}>{q.text.trim().split(/\s+/).join(" ")}</span>
+        <button className="chat-queue-now" title={busy ? "Stop this turn and send this message now" : "Send this message now"} onClick={() => sendQueuedNow(chat.id, q.id)}><ArrowUp size={11} />Send now</button>
+        <button className="icon-btn" aria-label="Remove from queue" title="Remove" onClick={() => unqueue(chat.id, q.id)}><X size={12} /></button>
+      </div>)}
+    </div>}
     <form className="crew-peek-say" onSubmit={(e) => { e.preventDefault(); say(); }}>
       <input value={text} onChange={(e) => setText(e.target.value)} placeholder={`Tell ${member?.name ?? "it"} something${busy ? " (sent after this turn)" : ""}`} aria-label="Message this crew member" />
       <button className="icon-btn" aria-label="Send" disabled={!text.trim()}><ArrowUp size={13} /></button>
@@ -242,18 +271,32 @@ export function CrewGreeting({ leadId, project }: { leadId: string; project: Pro
 
 // The strip above the lead's composer
 
-/** One pill per crew member, on the lead's screen. A click peeks at it. */
+/** The crew above the lead's composer: a one-line summary that folds open into every member. */
 export function CrewStrip({ leadId }: { leadId: string }) {
   const crew = useCrews((s) => s.crews[leadId]);
   const peekId = useCrewPeek((s) => s.chatId);
   if (!crew?.members.length) return null;
-  const needs = crew.members.filter((m) => m.state === "waiting").length;
-  return <div className="crew-strip" aria-label="Crew">
-    <span className="crew-strip-label"><Users size={12} />Crew{needs ? <b>{needs} need{needs === 1 ? "s" : ""} you</b> : null}</span>
-    {crew.members.map((m) => (
-      <button key={m.name} className={"crew-pill is-" + m.state + (peekId && peekId === m.chatId ? " is-peeked" : "")} disabled={!m.chatId && !m.sessionId} onClick={() => peekMember(leadId, m.name)} title={`${m.name} · ${TOOL_LABEL[m.tool]} · ${STATE_LABEL[m.state]}\n${m.task.split("\n")[0]}`}>
-        <ToolLogo tool={m.tool} size={11} /><span>{m.name}</span><StateIcon state={m.state} size={11} />
+  const open = !crew.closedGroups?.includes("strip");
+  const order = (m: CrewMember) => GROUPS.findIndex((g) => g.states.includes(m.state));
+  const members = [...crew.members].sort((a, b) => order(a) - order(b));
+  const waiting = members.filter((m) => m.state === "waiting");
+  const counts = GROUPS.map((g) => ({ ...g, n: crew.members.filter((m) => g.states.includes(m.state)).length })).filter((g) => g.n && g.id !== "needs");
+  const tools = [...new Set(members.map((m) => m.tool))].slice(0, 4);
+  const pill = (m: CrewMember) => (
+    <button key={m.name} className={"crew-pill is-" + m.state + (peekId && peekId === m.chatId ? " is-peeked" : "")} disabled={!m.chatId && !m.sessionId} onClick={() => peekMember(leadId, m.name)} title={`${m.name} · ${TOOL_LABEL[m.tool]} · ${STATE_LABEL[m.state]}\n${m.task.split("\n")[0]}`}>
+      <ToolLogo tool={m.tool} size={11} /><span>{m.name}</span><StateIcon state={m.state} size={11} />
+    </button>
+  );
+  return <div className={"crew-strip" + (open ? " is-open" : "")} aria-label="Crew">
+    <div className="crew-strip-head">
+      <button className="crew-strip-toggle" aria-expanded={open} onClick={() => setGroupOpen(leadId, "strip", !open)} title={open ? "Fold the crew" : "Show the crew"}>
+        <ChevronRight size={12} className="crew-strip-chevron" />
+        <span className="crew-strip-logos">{tools.map((t) => <span key={t}><ToolLogo tool={t} size={10} /></span>)}</span>
+        <span className="crew-strip-title">Crew <em>{crew.members.length}</em></span>
+        <span className="crew-strip-counts">{counts.map((g) => <span key={g.id} className={"crew-count is-" + g.id}><i />{g.n} {g.id === "running" ? "working" : g.label.toLowerCase()}</span>)}</span>
       </button>
-    ))}
+      {!open && waiting.length ? <span className="crew-strip-needs"><b>{waiting.length} need{waiting.length === 1 ? "s" : ""} you</b>{waiting.map(pill)}</span> : null}
+    </div>
+    {open && <div className="crew-strip-pills">{members.map(pill)}</div>}
   </div>;
 }

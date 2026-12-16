@@ -13,12 +13,13 @@ import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { setMode, NEW_CREW, chatExtras, claudeHistory, closeChat, codexHistory, enqueue, newBackgroundChat, newChat, openSession, send, sendNext, stop, useChats, type Chat } from "./chat";
 import { AGENTS, TOOL_LABEL, limitKey, projectAccount, uid, useDesk } from "./store";
-import { rootProject, untrustedPath } from "./actions";
+import { removeWorktreeQuietly, rootProject, untrustedPath } from "./actions";
+import { discardConversation } from "./sessionActions";
 import { isAcpAgent } from "./acp";
 import { ipc } from "./ipc";
 import {
-  MAX_MEMBERS, MAX_PARALLEL, busy, cleanName, clip, crewUpdated, lastAnswer, leadInstructions, listText, memberChoice, leadMode, memberMode, permissionFromLead, reportText, resolveSeat, settled, startable, stateOf,
-  type Crew, type CrewMember, type CrewPermission, type CrewRole, type MemberView,
+  LOW_ROOM, MAX_MEMBERS, closeLog, leadTurnOpen, logged, oneLineText, MAX_PARALLEL, busy, pickWorker, cleanName, clip, crewUpdated, lastAnswer, leadInstructions, listText, memberChoice, leadMode, memberMode, permissionFromLead, reportText, resolveSeat, settled, startable, stateOf,
+  type Crew, type CrewMember, type CrewPermission, type CrewRole, type MemberView, type Room, type CrewEvent,
 } from "./crewCore";
 import { freshPet, isPet, petFor } from "./crewPets";
 import type { Account, Agent } from "./types";
@@ -111,6 +112,7 @@ function readSaved(): Record<string, Crew> {
       crew.token = "";
       for (const m of crew.members) if (busy(m.state)) m.state = "interrupted";
       for (const m of crew.members) m.chatId = null;
+      crew.log = closeLog(crew.log);
     }
     return Object.fromEntries(Object.values(saved).map((c) => {
       // Older crews have no id of their own; their lead's session was always known.
@@ -134,7 +136,31 @@ function patchCrew(leadId: string, fn: (c: Crew) => Partial<Crew>) {
 }
 
 function patchMember(leadId: string, name: string, patch: Partial<CrewMember>) {
-  patchCrew(leadId, (c) => ({ members: c.members.map((m) => (m.name === name ? { ...m, ...patch, updatedAt: Date.now() } : m)) }));
+  patchCrew(leadId, (c) => {
+    const was = c.members.find((m) => m.name === name);
+    const moved = was && patch.state && patch.state !== was.state;
+    return {
+      members: c.members.map((m) => (m.name === name ? { ...m, ...patch, updatedAt: Date.now() } : m)),
+      ...(moved ? { log: logged(c.log, { t: Date.now(), k: "member", name, state: patch.state! }) } : {}),
+    };
+  });
+}
+
+/** Adds to a crew's timeline. */
+function record(leadId: string, e: CrewEvent) {
+  patchCrew(leadId, (c) => ({ log: logged(c.log, e) }));
+}
+
+/** Folds the timeline away or brings it back. */
+export function setTimelineOpen(leadId: string, open: boolean) {
+  patchCrew(leadId, () => ({ timelineClosed: open ? undefined : true }));
+}
+
+export function setGroupOpen(leadId: string, group: string, open: boolean) {
+  patchCrew(leadId, (c) => {
+    const rest = (c.closedGroups ?? []).filter((g) => g !== group);
+    return { closedGroups: open ? (rest.length ? rest : undefined) : [...rest, group] };
+  });
 }
 
 const newToken = () => `${uid()}${uid()}`.replace(/-/g, "");
@@ -155,7 +181,7 @@ chatExtras.env = (chat: Chat): Record<string, string> => {
 };
 chatExtras.instructions = (chat: Chat) => {
   const crew = chat.crew?.role === "lead" ? crews()[chat.id] : undefined;
-  return crew ? leadInstructions({ maxParallel: crew.maxParallel, permission: crew.permission, agents: agentsText(crew, true), roles: rolesText(crew) }) : "";
+  return crew ? leadInstructions({ maxParallel: crew.maxParallel, permission: crew.permission, agents: agentsText(crew, true), roles: rolesText(crew), shared: crew.worktrees === false, byUsage: !!crew.byUsage }) : "";
 };
 // The lead runs `desk crew` without asking each time; everything else asks as usual.
 chatExtras.claudeArgs = (chat: Chat) => (chat.crew?.role === "lead" ? ["--allowedTools", "Bash(desk crew:*)", "Bash(desk --help)"] : []);
@@ -185,12 +211,16 @@ function headroom(a: Account): number | null {
 function agentsText(crew: Crew, short = false) {
   const list = crewAccounts(crew);
   if (!list.length) return "none (add accounts in Desk)";
-  return list.map((a) => {
+  // Most room first, so the obvious pick is the right one.
+  return [...list].sort((a, b) => (headroom(b) ?? 50) - (headroom(a) ?? 50)).map((a) => {
     const left = headroom(a);
-    const usage = left == null ? "" : ` (${Math.round(left)}% of 5h limit left)`;
-    return short ? `${a.kind}/${a.name}${usage}` : `${a.kind.padEnd(9)} --account ${JSON.stringify(a.name)}${usage}`;
+    const usage = left == null ? "" : ` (${Math.round(left)}% of 5h limit left${left < LOW_ROOM ? ", low" : ""})`;
+    const mine = crew.byUsage && a.id === crew.lead?.accountId ? " [your own account]" : "";
+    return short ? `${a.kind}/${a.name}${usage}${mine}` : `${a.kind.padEnd(9)} --account ${JSON.stringify(a.name)}${usage}${mine}`;
   }).join(short ? ", " : "\n");
 }
+
+const roomFor = (a: Account): Room => ({ id: a.id, kind: a.kind as Agent, left: headroom(a) });
 
 /** The user's role choices in words, for the lead. */
 function rolesText(crew: Crew): Partial<Record<CrewRole, string>> {
@@ -208,7 +238,11 @@ function pickAccount(crew: Crew, agent: Agent, wanted: string): Account | string
     const w = wanted.toLowerCase();
     return list.find((a) => a.id === wanted || a.name.toLowerCase() === w) ?? `No ${label(agent)} account called "${wanted}". desk crew agents lists them.`;
   }
-  return [...list].sort((a, b) => (headroom(b) ?? 50) - (headroom(a) ?? 50))[0];
+  if (!crew.byUsage) return [...list].sort((a, b) => (headroom(b) ?? 50) - (headroom(a) ?? 50))[0];
+  const busyOn: Record<string, number> = {};
+  for (const m of crew.members) if (m.state === "queued" || m.state === "starting" || m.state === "running" || m.state === "waiting") busyOn[m.accountId] = (busyOn[m.accountId] ?? 0) + 1;
+  const best = pickWorker(list.map(roomFor), crew.lead?.accountId, busyOn);
+  return list.find((a) => a.id === best?.id) ?? list[0];
 }
 
 // Starting a crew
@@ -220,6 +254,10 @@ export interface CrewSetup {
   maxParallel: number;
   permission: CrewPermission;
   roles: Crew["roles"];
+  /** false: crew work in the project folder itself. */
+  worktrees?: boolean;
+  /** Pick accounts by 5-hour usage. */
+  byUsage?: boolean;
   /** A Pet id; picked for you if there's none. */
   icon?: string;
 }
@@ -251,6 +289,8 @@ export function startCrew(setup: CrewSetup) {
     maxParallel: Math.min(MAX_PARALLEL, Math.max(1, setup.maxParallel)),
     permission: setup.permission,
     roles: setup.roles,
+    worktrees: setup.worktrees !== false,
+    byUsage: !!setup.byUsage,
     members: [],
     fresh: true,
     status: "",
@@ -287,7 +327,6 @@ export function openCrew(leadId: string): string | null {
   if (!crew || !project) return null;
   // A chat that's already open is only shown. (History opens an untrusted one, without its crew.)
   if (!chats()[leadId] && !trustedCrew(crew)) { desk().toast(UNTRUSTED); return null; }
-  if (desk().preferences.uiMode !== "chat") desk().setPreferences({ uiMode: "chat" });
   if (chats()[leadId]) {
     useChats.getState().select(leadId);
     desk().selectProject(chats()[leadId].projectId);
@@ -335,6 +374,11 @@ export function renameCrew(leadId: string, title: string) {
   if (crew.fresh || !crew.leadSession) return;
   desk().setPreferences({ sessionTitles: { ...desk().preferences.sessionTitles, [`${crew.leadTool}:${crew.leadSession}`]: title } });
   window.dispatchEvent(new Event("desk-sessions-changed"));
+}
+
+/** Pins a crew to the top of the sidebar, or takes it off. */
+export function setCrewPinned(leadId: string, pinned: boolean) {
+  if (crews()[leadId]) patchCrew(leadId, () => ({ pinned }));
 }
 
 /** Changes what a crew may do, now and for members it starts later. Read-only members, and
@@ -469,10 +513,10 @@ function spawn(crew: Crew, req: Record<string, unknown>): Answer {
     ...(picked.role ? { role: picked.role } : {}), ...(picked.seat ? { pinned: true } : {}),
     task, state: "queued", branch: null, sessionId: null, cwd: null, projectId: null, startedAt: Date.now(), updatedAt: Date.now(),
   };
-  patchCrew(crew.leadId, (c) => ({ members: [...c.members, member] }));
+  patchCrew(crew.leadId, (c) => ({ members: [...c.members, member], log: logged(c.log, { t: member.startedAt, k: "member", name, state: "queued" }) }));
   const started = pump(crew.leadId).includes(name);
   return ok(started
-    ? `Started ${name} (${label(agent)}, ${account.name})${member.readonly ? ", read-only" : " on its own branch"}. End your turn; Desk will message you when crew finish.`
+    ? `Started ${name} (${label(agent)}, ${account.name})${member.readonly ? ", read-only" : crew.worktrees === false ? " in the project folder" : " on its own branch"}. End your turn; Desk will message you when crew finish.`
     : `Queued ${name}: ${crew.maxParallel} crew are already working. It starts when one finishes.`);
 }
 
@@ -493,8 +537,9 @@ function launch(crew: Crew, m: CrewMember) {
     title: m.name,
     crew: { role: "member", leadId: crew.leadId, name: m.name },
     mode: memberMode(m.tool, crew.permission, m.readonly),
-    // Each member edits its own worktree and branch, so parallel work never collides.
-    worktree: !readonly,
+    // Each member edits its own worktree and branch, so parallel work never collides,
+    // unless the user chose to have the crew work in the project folder itself.
+    worktree: !readonly && crew.worktrees !== false,
     branchHint: `crew/${m.name}`,
     ...memberChoice(m),
   });
@@ -509,6 +554,7 @@ function followUp(crew: Crew, m: CrewMember, text: string): Answer {
   let chat = m.chatId ? chats()[m.chatId] : undefined;
   if (!chat && m.state === "queued") {
     patchMember(crew.leadId, m.name, { task: `${m.task}\n\n${text}` });
+    record(crew.leadId, { t: Date.now(), k: "send", name: m.name });
     return ok(`${m.name} hasn't started; added to its task.`);
   }
   if (!chat) {
@@ -517,6 +563,7 @@ function followUp(crew: Crew, m: CrewMember, text: string): Answer {
     if (!chatId) return no(`Can't reopen ${m.name}: it has no saved conversation.`);
     chat = chats()[chatId];
   }
+  record(crew.leadId, { t: Date.now(), k: "send", name: m.name });
   if (chat.status !== "idle") {
     enqueue(chat.id, text);
     return ok(`${m.name} is busy; it gets this when its turn ends.`);
@@ -592,12 +639,15 @@ async function flush(leadId: string) {
   firstPending.delete(leadId);
   const all = await views(crew);
   const changed = all.filter((v) => names.has(v.member.name));
+  record(leadId, { t: Date.now(), k: "report", names: [...names] });
   enqueue(leadId, reportText(changed, all, label));
   sendNext(leadId);
 }
 
 /** Each lead's status last time, to see its turns start and end. */
 const leadStatus = new Map<string, string>();
+/** The user's last message to each lead that the timeline has. */
+const lastAsk = new Map<string, string>();
 
 /** Follows every member's chat: state, branch and session, news for the lead, free slots. */
 function sync() {
@@ -633,7 +683,23 @@ function sync() {
     const before = leadStatus.get(lead.id);
     leadStatus.set(lead.id, lead.status);
     if (before && before !== lead.status) patch.updatedAt = Date.now();
-    if (Object.keys(patch).length) patchCrew(crew.leadId, () => patch);
+    // The timeline: the lead's turns, and each message from the user (a new run).
+    const events: CrewEvent[] = [];
+    // Go by the log, not by the last status seen: a new lead's chat exists before its crew
+    // does, so its first turn would otherwise never show.
+    const turnOpen = leadTurnOpen(crews()[crew.leadId]?.log);
+    if (lead.status !== "idle" && !turnOpen) {
+      const now = Date.now();
+      const asked = [...lead.items].reverse().find((i) => i.kind === "user");
+      if (asked?.kind === "user" && !asked.text.startsWith("<crew-report>") && asked.id !== lastAsk.get(lead.id)) {
+        lastAsk.set(lead.id, asked.id);
+        events.push({ t: now, k: "ask", text: oneLineText(asked.text) });
+      }
+      events.push({ t: now, k: "lead", on: true });
+    } else if (lead.status === "idle" && turnOpen) events.push({ t: Date.now(), k: "lead", on: false });
+    // Against the crew as it is now: members above may have just added to its log.
+    if (events.length) patchCrew(crew.leadId, (c) => ({ ...patch, log: events.reduce<CrewEvent[] | undefined>(logged, c.log) }));
+    else if (Object.keys(patch).length) patchCrew(crew.leadId, () => patch);
   }
   bindReopened();
 }
@@ -674,9 +740,52 @@ export function endCrew(leadId: string) {
     delete rest[leadId];
     return { crews: rest };
   });
-  for (const map of [pending, firstPending, leadStatus]) map.delete(leadId);
+  for (const map of [pending, firstPending, leadStatus, lastAsk]) map.delete(leadId);
   clearTimeout(timers.get(leadId));
   if (unused) closeChat(leadId);
+}
+
+/** The worktrees a crew's members made (not the project folder itself). */
+export function crewWorktrees(crew: Crew) {
+  const ids = new Set(crew.members.map((m) => m.projectId).filter(Boolean));
+  return desk().projects.filter((p) => ids.has(p.id) && rootProject(p) !== p);
+}
+
+/** Deletes a crew with its conversations: the lead's and every member's chat close, and their
+ *  transcripts go to the Trash (recoverable). Worktrees go too if asked, but never by force:
+ *  one with uncommitted work stays, and so does a branch with unmerged commits. */
+export async function deleteCrew(leadId: string, alsoWorktrees: boolean) {
+  const crew = crews()[leadId];
+  if (!crew) return;
+  const project = desk().projects.find((p) => p.id === crew.projectId);
+  const dirOf = (accountId?: string) => desk().accounts.find((a) => a.id === accountId)?.dir ?? null;
+  const lead = chats()[leadId];
+  const conversations = [
+    { tool: crew.leadTool, chatId: lead ? leadId : null, id: lead?.sessionId ?? crew.leadSession, saved: lead ? !!lead.saved : !!crew.leadSession, dir: dirOf(lead?.accountId ?? crew.lead?.accountId), cwd: lead?.cwd ?? project?.path ?? "" },
+    ...crew.members.filter((m) => m.chatId || m.sessionId).map((m) => {
+      const c = m.chatId ? chats()[m.chatId] : undefined;
+      return { tool: m.tool, chatId: m.chatId, id: c?.sessionId ?? m.sessionId, saved: c ? !!c.saved : !!m.sessionId, dir: dirOf(c?.accountId ?? m.accountId), cwd: c?.cwd ?? m.cwd ?? project?.path ?? "" };
+    }),
+  ];
+  const trees = alsoWorktrees ? crewWorktrees(crew) : [];
+  endCrew(leadId);
+  let trashed = 0, failed = 0;
+  for (const c of conversations) {
+    const r = await discardConversation(c);
+    if (r === "trashed" || r === "forgotten") trashed++;
+    else if (typeof r === "object") failed++;
+  }
+  const kept: string[] = [];
+  let removed = 0;
+  for (const p of trees) {
+    const r = await removeWorktreeQuietly(p);
+    if (r === "removed") removed++;
+    else kept.push(`${p.branch ?? p.name} (${r === "dirty" ? "uncommitted work" : r === "branch kept" ? "unmerged commits; folder removed" : "couldn't remove"})`);
+  }
+  const parts = [`Deleted the crew${trashed ? `; ${trashed} conversation${trashed === 1 ? "" : "s"} moved to the Trash` : ""}${removed ? `, ${removed} worktree${removed === 1 ? "" : "s"} removed` : ""}.`];
+  if (kept.length) parts.push(`Kept: ${kept.join(", ")}.`);
+  if (failed) parts.push(`${failed} conversation${failed === 1 ? "" : "s"} couldn't be moved to the Trash.`);
+  desk().toast(parts.join(" "), failed ? "error" : "info");
 }
 
 /** Main window only: keeps crews in step with their chats and saved. */

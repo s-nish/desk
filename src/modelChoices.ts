@@ -7,7 +7,7 @@ import type { Account } from "./types";
 
 export interface Choice { id: string; label: string; hint?: string }
 
-export const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", minimal: "Minimal", none: "None" };
+export const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra", minimal: "Minimal", none: "None" };
 const named = (ids: readonly string[]): Choice[] => ids.map((id) => ({ id, label: EFFORT_LABEL[id] ?? id }));
 
 /** What an account offers now. The efforts are the ones for `model`, where they differ by model. */

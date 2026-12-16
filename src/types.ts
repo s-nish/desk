@@ -1,7 +1,7 @@
 /** Tools with chats, session history and usage limits. */
 export type Tool = "claude" | "codex";
 /** Every coding agent Desk can run in a terminal tab, each with its own accounts. */
-export type Agent = Tool | "gemini" | "cursor" | "grok" | "opencode";
+export type Agent = Tool | "gemini" | "cursor" | "grok" | "opencode" | "fx";
 export type TabTool = Agent | "shell";
 /** Anything Desk keeps accounts for: the agents, and GitHub (through gh). */
 export type AccountKind = Agent | "github";
@@ -35,7 +35,7 @@ export interface Project {
   /** Set once the user picks an account by hand; automatic detection then leaves it alone. */
   claudeChosen?: boolean;
   codexChosen?: boolean;
-  /** Accounts for the other agents (Gemini CLI, Cursor Agent, Grok, OpenCode) and GitHub; missing means default. */
+  /** Accounts for the other agents (Gemini CLI, Cursor Agent, Grok, OpenCode, fx) and GitHub; missing means default. */
   agentAccounts?: Partial<Record<AccountKind, string | null>>;
   /** Set for a git worktree: the project it was branched from. Shown nested under it. */
   worktreeOf?: string;
@@ -109,7 +109,15 @@ export interface FileTab {
   recovery?: { content: string; baseline: string };
 }
 
-export type Tab = TerminalTab | FileTab;
+/** A chat (Chat UI) in the tab strip. Its id is the chat's id; the chat lives in chat.ts. */
+export interface ChatTab {
+  id: string;
+  projectId: string;
+  type: "chat";
+  title: string;
+}
+
+export type Tab = TerminalTab | FileTab | ChatTab;
 
 export interface Layout {
   sidebarWidth: number;
@@ -120,6 +128,10 @@ export interface Layout {
   claudeOpen: boolean;
   codexOpen: boolean;
   sshOpen: boolean;
+  /** Projects in the sidebar; missing in older saves means open. */
+  projectsOpen?: boolean;
+  /** Account groups folded in the sidebar (Claude Code and Codex use claudeOpen/codexOpen). */
+  closedAccounts?: string[];
   panel: "files" | "search" | "git" | "github" | "sessions" | "crew";
   splitRatio: number;
   /** Split side by side ("row") or stacked ("column"). */
@@ -128,6 +140,9 @@ export interface Layout {
   browserOpen?: boolean;
   browserWidth?: number;
   browserUrl?: string;
+  /** The X feed, a column on the right beside the browser. */
+  xFeedOpen?: boolean;
+  xFeedWidth?: number;
 }
 
 export interface DirEntry {
@@ -165,7 +180,7 @@ export interface Worktree { path: string; branch: string | null; head: string; m
 export interface UsageWindow { used: number; resetsAt: number | null; minutes: number }
 export interface UsageLimits { tool: Tool; dir: string | null; session: UsageWindow | null; weekly: UsageWindow | null; plan: string | null; updated: number }
 export interface AgentSession { tool: Agent; dir: string | null; id: string; title: string; prompt: string | null; cwd: string; updated: number }
-/** A chat with an ACP agent (Gemini CLI, Cursor Agent, Grok, OpenCode), which Desk lists itself. `root` is the project folder it belongs to. */
+/** A chat with an ACP agent (Gemini CLI, Cursor Agent, Grok, OpenCode, fx), which Desk lists itself. `root` is the project folder it belongs to. */
 export interface AcpSessionEntry extends AgentSession { root: string }
 export interface SearchFile { path: string; original: string; matches: { line: number; text: string }[]; count: number }
 export interface SearchResults { files: SearchFile[]; truncated: boolean; skipped: number }

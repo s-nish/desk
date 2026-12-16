@@ -7,7 +7,7 @@
 // Messages go in on stdin, permission questions come out as control requests.
 // Codex: one `codex exec --json` per turn, continued with `codex exec resume`.
 // `exec` can't ask for approval, so the chat picks a sandbox instead.
-// Gemini CLI, Cursor Agent, Grok and OpenCode: one long-lived ACP server per chat
+// Gemini CLI, Cursor Agent, Grok, OpenCode and fx: one long-lived ACP server per chat
 // (see acp.ts). They ask before acting, like Claude Code, and list their own modes and models.
 
 import { create } from "zustand";
@@ -17,12 +17,13 @@ import { acpMcpServers, claudeMcpArgs, codexMcpArgs, secretEnv, serversFor } fro
 import { bridgeOf, prepareBridge, prepareRemote, remoteTarget } from "./sandbox/chats";
 import { chatSandboxMode, codexBridgeArgs, type SandboxMode } from "./sandbox/bridge";
 import { setBusySource } from "./sandbox/index";
-import { TOOL_LABEL, chatView, projectAccount, sessionEnv, uid, useDesk } from "./store";
+import { TOOL_LABEL, focusedTabId, projectAccount, sessionEnv, uid, useDesk } from "./store";
 import { addWorktreeProject, branchSlug, refreshLimits, rootProject, UNTRUSTED_CLAUDE_ARGS, untrustedPath } from "./actions";
 import { notify } from "./notify";
+import { EFFORT_LABEL } from "./modelChoices";
 import { customTitle, withTitles } from "./sessionActions";
-import { ACP_COMMAND, ACP_INIT, AcpConnection, foldUpdate, isAcpAgent, newFold, optionRequest, readOptions, startError, describeToolCall, type AcpAgent, type AcpOption, type AcpRequest, type Fold } from "./acp";
-import type { AcpSessionEntry, Account, Agent, AgentSession, Project, Tool } from "./types";
+import { ACP_COMMAND, ACP_INIT, AcpConnection, acpCommand, foldUpdate, isAcpAgent, newFold, optionRequest, readOptions, startError, describeToolCall, type AcpAgent, type AcpOption, type AcpRequest, type Fold } from "./acp";
+import type { AcpSessionEntry, Account, Agent, AgentSession, ChatTab, Project, Tool } from "./types";
 
 /** A file sent with a message. Images go to the agent as images; other files as their paths. */
 export interface Attachment { name: string; path: string; image: boolean }
@@ -96,6 +97,12 @@ export interface Chat {
   stopping?: boolean;
   /** Reasoning effort; empty uses the CLI's own setting. */
   effort: string;
+  /** The model the CLI reported it is running (Claude Code's start-up answer). */
+  liveModel?: string;
+  /** "Send now" stopped the turn: the queue goes on once it ends. */
+  sendNow?: boolean;
+  /** Tokens in the context window after the last model call, and the window's size (0 = unknown). */
+  context?: { used: number; window: number };
   /** Finished or asked something while you weren't looking at it. */
   unread?: boolean;
   /** Files waiting in the composer, sent with the next message. */
@@ -151,6 +158,35 @@ export function unqueue(chatId: string, id: string) {
   chats().patch(chatId, (c) => ({ queue: (c.queue ?? []).filter((q) => q.id !== id) }));
 }
 
+/** Sends a queued message right away: it moves to the front, and a running turn is
+ * stopped so it goes out as soon as that turn ends. */
+export function sendQueuedNow(chatId: string, id: string) {
+  const chat = chats().chats[chatId];
+  const q = chat?.queue?.find((x) => x.id === id);
+  if (!chat || !q) return;
+  chats().patch(chatId, (c) => ({ queue: [q, ...(c.queue ?? []).filter((x) => x.id !== id)] }));
+  if (chat.status === "idle") return sendNext(chatId);
+  chats().patch(chatId, { sendNow: true });
+  stop(chatId);
+}
+
+/** "Opus 5.5" from "claude-opus-5-5"; other ids as they are. */
+function prettyModel(id: string) {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{6,})?$/.exec(id);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? "." + m[3] : ""}` : id;
+}
+
+/** The model and effort a chat runs with, as short labels ("Default" when the CLI decides). */
+export function modelSummary(chat: Pick<Chat, "tool" | "model" | "effort" | "liveModel" | "accountId" | "projectId">, fallback?: { model?: string; effort?: string }) {
+  const id = chat.model || fallback?.model || "";
+  const codex = chat.tool === "codex" ? codexModelList(chat as Chat) : [];
+  const known = chat.tool === "claude" ? CLAUDE_MODELS.find((m) => m.id === id) : codex.find((m) => m.id === id);
+  const model = id ? (known?.label ?? prettyModel(id)) : chat.liveModel ? prettyModel(chat.liveModel) : "Default model";
+  const effortId = chat.effort || fallback?.effort || (chat.tool === "codex" ? (codex.find((m) => m.id === id) ?? (id ? undefined : codex[0]))?.defaultEffort ?? "" : "");
+  const effort = effortId ? (EFFORT_LABEL[effortId] ?? effortId) : "Default effort";
+  return { model, effort };
+}
+
 /** Sends the next queued message, if the chat is free. */
 export function sendNext(chatId: string) {
   const chat = chats().chats[chatId];
@@ -162,11 +198,8 @@ export function sendNext(chatId: string) {
 
 interface ChatState {
   chats: Record<string, Chat>;
+  /** The chat in the focused tab, if the focused tab is a chat. */
   activeId: string | null;
-  /** Open tabs in the chat view, in order: `c:<chat id>` or `t:<terminal tab id>`. */
-  strip: string[];
-  /** Terminal tab on screen in the chat view, if one is picked over the chat. */
-  termId: string | null;
   /** Past conversations per project path, for the sidebar. */
   sessions: Record<string, AgentSession[]>;
   /** Claude Code's slash commands per account folder and project, from its start-up answer. */
@@ -184,8 +217,6 @@ interface ChatState {
 export const useChats = create<ChatState>((set) => ({
   chats: {},
   activeId: null,
-  strip: [],
-  termId: null,
   sessions: {},
   commands: {},
   codexModels: {},
@@ -198,61 +229,57 @@ export const useChats = create<ChatState>((set) => ({
       if (!chat) return s;
       return { chats: { ...s.chats, [id]: { ...chat, ...(typeof patch === "function" ? patch(chat) : patch) } } };
     }),
-  select: (activeId) => set((s) => ({
-    activeId,
-    termId: null,
-    strip: activeId ? withTab(s, `c:${activeId}`) : s.strip,
-    chats: activeId && s.chats[activeId]?.unread ? { ...s.chats, [activeId]: { ...s.chats[activeId], unread: false } } : s.chats,
-  })),
+  select: (activeId) => {
+    if (activeId) focusChatTab(activeId);
+    else set({ activeId: null });
+  },
 }));
 
-/** The strip with `key` in it, placed after the tab on screen when it is new. */
-function withTab(s: Pick<ChatState, "strip" | "activeId" | "termId">, key: string) {
-  if (s.strip.includes(key)) return s.strip;
-  const current = s.termId ? `t:${s.termId}` : s.activeId ? `c:${s.activeId}` : null;
-  const at = current ? s.strip.indexOf(current) : -1;
-  return at < 0 ? [...s.strip, key] : [...s.strip.slice(0, at + 1), key, ...s.strip.slice(at + 1)];
+/** The chat's tab in the shared tab strip, added (and focused) if it isn't there yet. */
+function focusChatTab(chatId: string) {
+  const chat = useChats.getState().chats[chatId];
+  if (!chat) return;
+  const d = useDesk.getState();
+  if (d.tabs.some((t) => t.id === chatId)) d.selectTab(chatId);
+  else d.addTab(chatTabOf(chat));
 }
+
+const chatTabOf = (chat: Chat): ChatTab => ({ id: chat.id, projectId: chat.projectId, type: "chat", title: chat.title });
 
 /** Adds a chat and shows it in its own tab. */
 function addChat(chat: Chat) {
-  useChats.setState((s) => ({ chats: { ...s.chats, [chat.id]: chat }, activeId: chat.id, termId: null, strip: withTab(s, `c:${chat.id}`) }));
+  useChats.setState((s) => ({ chats: { ...s.chats, [chat.id]: chat } }));
+  focusChatTab(chat.id);
 }
 
-chatView.showTerminal = (tabId) => useChats.setState((s) => ({ termId: tabId, strip: withTab(s, `t:${tabId}`) }));
-
-/** Closes a tab in the chat view's strip and shows its neighbour. */
-export function closeStripTab(key: string) {
-  const s = useChats.getState();
-  const at = s.strip.indexOf(key);
-  const strip = s.strip.filter((k) => k !== key);
-  const onScreen = key === (s.termId ? `t:${s.termId}` : `c:${s.activeId}`);
-  const next = onScreen ? strip[Math.min(at, strip.length - 1)] : undefined;
-  useChats.setState({ strip, ...(next ? (next.startsWith("t:") ? { termId: next.slice(2) } : { activeId: next.slice(2), termId: null }) : onScreen ? { termId: null, activeId: null } : {}) });
-}
-
-/** Moves strip tab `key` in front of `before`, or to the end when `before` is null. */
-export function moveStripTab(key: string, before: string | null) {
-  if (key === before) return;
-  useChats.setState((s) => {
-    const strip = s.strip.filter((k) => k !== key);
-    const at = before ? strip.indexOf(before) : -1;
-    return { strip: at < 0 ? [...strip, key] : [...strip.slice(0, at), key, ...strip.slice(at)] };
+/** Follows the focused tab: `activeId` is the chat on screen, or null for a terminal or file.
+ *  Also keeps chat tabs' titles and projects in step with their chats. */
+function followTabs() {
+  let lastFocus: string | null | undefined;
+  useDesk.subscribe((d) => {
+    const id = focusedTabId(d);
+    if (id === lastFocus) return;
+    lastFocus = id;
+    const chatId = id && d.tabs.some((t) => t.id === id && t.type === "chat") ? id : null;
+    const s = useChats.getState();
+    if (s.activeId === chatId && !(chatId && s.chats[chatId]?.unread)) return;
+    useChats.setState({ activeId: chatId, ...(chatId && s.chats[chatId]?.unread ? { chats: { ...s.chats, [chatId]: { ...s.chats[chatId], unread: false } } } : {}) });
+  });
+  useChats.subscribe((s, prev) => {
+    if (s.chats === prev.chats) return;
+    const d = useDesk.getState();
+    let changed = false;
+    const tabs = d.tabs.map((t) => {
+      if (t.type !== "chat") return t;
+      const c = s.chats[t.id];
+      if (!c || (c.title === t.title && c.projectId === t.projectId)) return t;
+      changed = true;
+      return { ...t, title: c.title, projectId: c.projectId };
+    });
+    if (changed) useDesk.setState({ tabs });
   });
 }
-
-/** Shows the strip tab `key`. */
-export function showStripTab(key: string) {
-  if (key.startsWith("t:")) {
-    useChats.setState({ termId: key.slice(2) });
-    const tab = useDesk.getState().tabs.find((t) => t.id === key.slice(2));
-    if (tab) useDesk.setState({ activeTabId: tab.id, activeProjectId: tab.projectId });
-  } else {
-    const chat = useChats.getState().chats[key.slice(2)];
-    useChats.getState().select(key.slice(2));
-    if (chat) useDesk.getState().selectProject(chat.projectId);
-  }
-}
+followTabs();
 
 const chats = () => useChats.getState();
 const desk = () => useDesk.getState();
@@ -293,7 +320,8 @@ export function loadAllSessions() {
 /** Puts back a sandbox chat Desk had open, without taking focus. */
 export function restoreChat(chat: Chat) {
   if (chats().chats[chat.id]) return;
-  useChats.setState((s) => ({ chats: { ...s.chats, [chat.id]: chat }, strip: s.strip.includes(`c:${chat.id}`) ? s.strip : [...s.strip, `c:${chat.id}`] }));
+  useChats.setState((s) => ({ chats: { ...s.chats, [chat.id]: chat } }));
+  if (!desk().tabs.some((t) => t.id === chat.id)) useDesk.setState((d) => ({ tabs: [...d.tabs, chatTabOf(chat)] }));
 }
 
 /** Follows a sandbox agent that kept running while Desk was closed, from the
@@ -316,13 +344,33 @@ export async function reattachChat(chatId: string, line: number) {
 /** What a crew lead's chat is called until its first message names it. */
 export const NEW_CREW = "New crew";
 
+/** The agent most recently sent a message in this window. */
+export function lastChatAgent() {
+  return lastTool;
+}
+
 /** A blank chat in a project, using the project's account for `tool`. */
-export function newChat(projectId: string, tool: Agent = lastTool) {
+export function newChat(
+  projectId: string,
+  tool: Agent = lastTool,
+  options: { fresh?: boolean } = {},
+) {
   const s = desk();
   const project = s.projects.find((p) => p.id === projectId);
   if (!project) return;
-  // Reuse an untouched blank chat rather than piling them up.
-  const blank = Object.values(chats().chats).find((c) => c.projectId === projectId && !c.crew && !c.items.length && !c.saved && c.status === "idle");
+
+  // Direct sends from Home must have their own conversation.
+  // Existing callers retain blank-chat reuse.
+  const blank = options.fresh
+    ? undefined
+    : Object.values(chats().chats).find(
+        (c) =>
+          c.projectId === projectId &&
+          !c.crew &&
+          !c.items.length &&
+          !c.saved &&
+          c.status === "idle",
+      );
   if (blank) {
     if (blank.tool !== tool) dropAcp(blank.id);
     const account = projectAccount(s.accounts, project, tool);
@@ -462,6 +510,7 @@ export function openSession(session: AgentSession, project: Project) {
   void ipc.chatHistory(session.tool, account.dir, session.cwd, session.id).then((h) => {
     const items = session.tool === "claude" ? claudeHistory(h.records) : codexHistory(h.records);
     chats().patch(chat.id, { items, truncated: h.truncated, loading: false });
+    void loadContext(chat.id);
   }).catch(() => chats().patch(chat.id, { loading: false }));
   return chat.id;
 }
@@ -471,13 +520,13 @@ export function closeChat(id: string) {
   if (!chat) return;
   // A crew's chats keep working when their tab closes; the board and sidebar still show them.
   if (chat.crew) {
-    closeStripTab(`c:${id}`);
+    desk().removeTab(id);
     if (chats().activeId === id) useChats.setState({ activeId: null });
     return;
   }
   if (isAcpAgent(chat.tool)) dropAcp(id);
   else if (chat.proc != null) void agentKill(chat.proc);
-  closeStripTab(`c:${id}`);
+  desk().removeTab(id);
   useChats.setState((s) => {
     const rest = { ...s.chats };
     delete rest[id];
@@ -510,6 +559,8 @@ function mcpFor(chat: Chat) {
 }
 
 export async function send(chatId: string, text: string, attachments: Attachment[] = []) {
+  // Seasonal themes celebrate a sent message (see Parade).
+  window.dispatchEvent(new CustomEvent("desk-sent", { detail: chatId }));
   const chat = chats().chats[chatId];
   if (!chat || (!text.trim() && !attachments.length)) return;
   lastTool = chat.tool;
@@ -582,41 +633,47 @@ export function stop(chatId: string) {
 }
 
 function finishTurn(chatId: string) {
-  const stopped = !!chats().chats[chatId]?.stopping;
+  const before = chats().chats[chatId];
+  const stopping = !!before?.stopping;
+  // "Send now" stopped this turn: the message goes out at once, and the chat never shows
+  // as idle in between, so a crew member isn't reported to its lead as finished or stopped.
+  const next = before?.sendNow ? before.queue?.[0] : undefined;
   chats().patch(chatId, (c) => ({
-    status: "idle",
+    status: next ? "starting" : "idle",
     stopping: false,
+    sendNow: false,
     lastTurnMs: c.startedAt ? Date.now() - c.startedAt : null,
     startedAt: null,
+    ...(next ? { queue: (c.queue ?? []).slice(1) } : {}),
     items: [
       ...c.items.map((i) => (i.kind === "assistant" && i.streaming ? { ...i, streaming: false } : i.kind === "tool" && i.state === "running" ? { ...i, state: "done" as const } : i.kind === "approval" && i.state === "pending" ? { ...i, state: "expired" as const } : i)),
-      ...(c.stopping ? [{ kind: "notice" as const, id: uid(), text: "Stopped." }] : []),
+      ...(c.stopping && !next ? [{ kind: "notice" as const, id: uid(), text: "Stopped." }] : []),
     ],
   }));
   if (stale.delete(chatId)) restart(chatId);
   const chat = chats().chats[chatId];
+  if (next) { void send(chatId, next.text, next.attachments); return; }
   const project = desk().projects.find((p) => p.id === chat?.projectId);
   // Crew members report to their lead instead; only what needs you (approvals) alerts.
-  if (chat && !chat.stopping && chat.crew?.role !== "member") alertChat(chat, "Finished");
+  if (chat && !stopping && chat.crew?.role !== "member") alertChat(chat, "Finished");
   if (project) setTimeout(() => void loadSessions(project), 800);
   setTimeout(() => void refreshLimits(), 1500);
   // Queued messages go out one per turn. Stopping pauses the queue until you send again.
-  if (!stopped && chat?.queue?.length) setTimeout(() => sendNext(chatId), 0);
+  if (!stopping && chat?.queue?.length) setTimeout(() => sendNext(chatId), 0);
 }
 
 /** Whether the chat is what you're looking at right now. */
 export function chatOnScreen(chatId: string) {
   const s = chats();
-  return document.hasFocus() && desk().preferences.uiMode === "chat" && s.activeId === chatId && !s.termId;
+  const d = desk();
+  return document.hasFocus() && !!s.chats[chatId] && (d.activeTabId === chatId || d.secondaryTabId === chatId);
 }
 
 /** Shows a chat: its project, its tab, and the chat view. */
 export function showChat(chatId: string) {
   const chat = chats().chats[chatId];
   if (!chat) return;
-  if (desk().preferences.uiMode !== "chat") desk().setPreferences({ uiMode: "chat" });
   chats().select(chatId);
-  desk().selectProject(chat.projectId);
 }
 
 /** Marks a chat unread and notifies, unless you're looking at it. */
@@ -778,7 +835,11 @@ export function setMode(chatId: string, mode: string) {
   chats().patch(chatId, { mode });
   if (chat.tool === "claude" || chat.tool === "codex") {
     if (!chat.crew && !untrusted(chat) && remembered(chat.tool, mode)) desk().setPreferences({ chatModes: { ...desk().preferences.chatModes, [chat.tool]: mode } });
-  } else void applyChoice(chatId, "mode");
+  } else {
+    void applyChoice(chatId, "mode");
+    // fx has no per-session mode: a change made here also becomes its default.
+    if (chat.tool === "fx" && chat.proc != null && mode !== chat.mode) updateItems(chatId, (items) => [...items, { kind: "notice", id: uid(), text: "fx also saves this mode as its default for new fx sessions." }]);
+  }
   if (chat.tool === "claude" && chat.proc != null) switchClaude(chatId, chat.proc, mode);
   if (chat.tool === "codex" && chat.status !== "idle" && mode !== chat.mode) {
     const label = CODEX_MODES.find((m) => m.id === mode)?.label ?? mode;
@@ -839,6 +900,30 @@ export function setEffort(chatId: string, effort: string) {
 }
 
 // Pickers
+
+/** Tokens a Claude message's usage puts in the context window. */
+function claudeUsed(u: Record<string, number | undefined>) {
+  return (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
+}
+
+/** Reads how full a saved conversation's context is, from its session file (Claude Code, Codex). */
+export async function loadContext(chatId: string) {
+  const chat = chats().chats[chatId];
+  if (!chat?.sessionId || (chat.tool !== "claude" && chat.tool !== "codex") || chatSandboxMode(chat) === "agent") return;
+  const c = await ipc.chatContext(chat.tool, accountDir(chat), chat.cwd, chat.sessionId).catch(() => null);
+  if (!c?.used) return;
+  chats().patch(chatId, (x) => ({ context: { used: c.used, window: c.window || x.context?.window || 0 }, ...(c.model && !x.liveModel ? { liveModel: c.model } : {}) }));
+}
+
+/** How full the context window is: tokens used, the window, and the share used (null when unknown). */
+export function contextOf(chat: Pick<Chat, "tool" | "model" | "liveModel" | "context">) {
+  const used = chat.context?.used ?? 0;
+  if (!used) return null;
+  const id = `${chat.liveModel ?? ""} ${chat.model}`;
+  const window = chat.context?.window || (chat.tool === "claude" ? (/\[1m\]/i.test(id) ? 1_000_000 : 200_000) : 0);
+  if (!window) return null;
+  return { used, window, share: Math.min(1, used / window) };
+}
 
 const accountDir = (chat: Chat) => desk().accounts.find((a) => a.id === chat.accountId)?.dir ?? null;
 const commandKey = (chat: Chat) => `${accountDir(chat) ?? ""}|${chat.cwd}`;
@@ -1029,11 +1114,16 @@ function claudeParser(chatId: string) {
       }
       case "assistant":
       case "user":
+        if (record.type === "assistant" && !record.parent_tool_use_id && record.message?.usage) {
+          const used = claudeUsed(record.message.usage);
+          if (used) chats().patch(chatId, (c) => ({ context: { used, window: c.context?.window ?? 0 } }));
+        }
         updateItems(chatId, (items) => applyClaude(items, record, true));
         if (chat.status === "starting") chats().patch(chatId, { status: "running" });
         return;
       case "system":
         if (record.subtype === "init" && record.session_id) chats().patch(chatId, { sessionId: record.session_id, saved: true });
+        if (record.subtype === "init" && typeof record.model === "string") chats().patch(chatId, { liveModel: record.model });
         if (record.subtype === "init" || record.subtype === "status") showMode(chatId, record.permissionMode);
         return;
       case "control_request": {
@@ -1051,7 +1141,12 @@ function claudeParser(chatId: string) {
       case "control_cancel_request":
         updateItems(chatId, (items) => items.map((i) => (i.kind === "approval" && i.id === record.request_id && i.state === "pending" ? { ...i, state: "expired" } : i)));
         return;
-      case "result":
+      case "result": {
+        // The real window size: Claude Code reports it per model at the end of each turn.
+        const windows = Object.values((record.modelUsage ?? {}) as Record<string, { contextWindow?: number }>).map((m) => m.contextWindow ?? 0);
+        const window = Math.max(0, ...windows);
+        if (window) chats().patch(chatId, (c) => ({ context: { used: c.context?.used ?? 0, window } }));
+      }
         if (record.is_error && !chat.stopping) {
           // Lines in brackets are the CLI's own diagnostics, not something to show.
           const errors = (record.errors ?? []).filter((e: unknown) => typeof e === "string" && !e.startsWith("["));
@@ -1161,6 +1256,10 @@ function codexParser(chatId: string) {
       case "thread.started":
         chats().patch(chatId, { sessionId: record.thread_id, saved: true });
         return;
+      case "turn.completed":
+        // Codex's JSON events sum a turn's calls; its session log has the context size.
+        setTimeout(() => void loadContext(chatId), 300);
+        return;
       case "item.started":
       case "item.updated":
       case "item.completed": {
@@ -1177,7 +1276,7 @@ function codexParser(chatId: string) {
       case "desk_exit": {
         if (chat.proc !== proc) return;
         const last = chat.items[chat.items.length - 1];
-        if (record.code !== 0 && record.code != null && !(last?.kind === "notice" && last.tone === "error")) {
+        if (record.code !== 0 && record.code != null && !chat.stopping && !(last?.kind === "notice" && last.tone === "error")) {
           const reason = (record.stderr as string)?.trim().split("\n").filter((l) => !l.startsWith("Reading additional input")).slice(-6).join("\n");
           if (reason) updateItems(chatId, (items) => [...items, { kind: "notice", id: uid(), text: reason, tone: "error" }]);
         }
@@ -1214,7 +1313,7 @@ export function codexHistory(records: Json[]): ChatItem[] {
 /** Live chats that are working or waiting on an answer, for the sidebar dots. */
 export { chatBusy } from "./feedCore";
 
-// ACP agents: Gemini CLI, Cursor Agent, Grok, OpenCode
+// ACP agents: Gemini CLI, Cursor Agent, Grok, OpenCode, fx
 
 const conns = new Map<string, AcpConnection>();
 const folds = new Map<string, Fold>();
@@ -1299,14 +1398,14 @@ async function startAcp(chatId: string): Promise<AcpConnection> {
   const tool = chat.tool as AcpAgent;
   const label = TOOL_LABEL[tool];
   const { account, env, unset } = accountFor(chat);
-  const mcpServers = acpMcpServers(mcpFor(chat));
+  const mcpServers = acpMcpServers(mcpFor(chat), tool === "fx");
   Object.assign(env, secretEnv(mcpFor(chat)));
   const bridge = bridgeOf(chatId);
   if (bridge) Object.assign(env, bridge.env);
   dropAcp(chatId);
   const holder: { conn?: AcpConnection } = {};
   const target = await remoteTarget(chatId);
-  const conn = await AcpConnection.start({ cwd: chat.cwd, args: ACP_COMMAND[tool], env, unset }, {
+  const conn = await AcpConnection.start({ cwd: chat.cwd, args: acpCommand(tool, chat.mode), env, unset }, {
     onNotify: (method, params) => holder.conn && acpNotify(chatId, holder.conn, method, params),
     onRequest: (req) => holder.conn && acpRequest(chatId, holder.conn, req),
     onExit: (code, stderr) => holder.conn && acpExit(chatId, holder.conn, code, stderr),

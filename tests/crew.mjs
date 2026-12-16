@@ -183,4 +183,78 @@ check("the sidebar line says what matters most", () => {
   assert.equal(core.crewUpdated(crew([], { updatedAt: 40 })), 40);
 });
 
+check("usage: the lead takes the tightest account that can lead, crew get the roomy ones", () => {
+  const r = (id, kind, left) => ({ id, kind, left });
+  // The user's case: one account 63% used, two with plenty left.
+  const rooms = [r("a", "claude", 37), r("b", "claude", 90), r("c", "codex", 85)];
+  assert.equal(core.pickLead(rooms).id, "a");
+  assert.equal(core.pickWorker(rooms, "a").id, "b");
+  // Busy crew count against an account.
+  assert.equal(core.pickWorker(rooms, "a", { b: 1 }).id, "c");
+  // Too tight to lead: the next one up.
+  assert.equal(core.pickLead([r("a", "claude", 10), r("b", "codex", 60), r("c", "claude", 95)]).id, "b");
+  // All low: the most room.
+  assert.equal(core.pickLead([r("a", "claude", 5), r("b", "codex", 12)]).id, "b");
+  // Claude Code or Codex lead over ACP agents, even with less room.
+  assert.equal(core.pickLead([r("g", "gemini", 30), r("b", "claude", 80)]).id, "b");
+  // Unknown room counts as half; ties go to Claude Code.
+  assert.equal(core.pickLead([r("x", "codex", null), r("y", "claude", null)]).id, "y");
+  // The lead's own account only when the others are spent.
+  assert.equal(core.pickWorker([r("a", "claude", 80), r("b", "claude", 5)], "a").id, "a");
+  assert.equal(core.pickWorker([r("a", "claude", 80)], "a").id, "a");
+  assert.match(core.leadInstructions({ maxParallel: 2, permission: "full", agents: "x", byUsage: true }), /most room/);
+  assert.doesNotMatch(core.leadInstructions({ maxParallel: 2, permission: "full", agents: "x" }), /Mind usage limits/);
+});
+
+check("timeline: one run per message, bars per member, quiet gaps squeezed", () => {
+  const m = (t, name, state) => ({ t, k: "member", name, state });
+  const log = [
+    { t: 0, k: "ask", text: "Fix login" }, { t: 0, k: "lead", on: true },
+    m(5000, "api", "queued"), m(5000, "api", "starting"), m(8000, "api", "running"),
+    { t: 10000, k: "lead", on: false },
+    m(30000, "api", "waiting"), m(40000, "api", "running"), m(60000, "api", "done"),
+    { t: 62000, k: "report", names: ["api"] }, { t: 62000, k: "lead", on: true }, { t: 70000, k: "lead", on: false },
+    { t: 1_000_000, k: "ask", text: "Now tests" }, { t: 1_000_000, k: "lead", on: true },
+    m(1_005_000, "tests", "queued"), m(1_005_000, "tests", "running"),
+  ];
+  const runs = core.crewRuns(log, 1_020_000);
+  assert.equal(runs.length, 2);
+  const [a, b] = runs;
+  assert.equal(a.text, "Fix login");
+  assert.equal(a.lead.length, 2);
+  assert.equal(a.lanes.length, 1);
+  const bar = a.lanes[0].bars[0];
+  assert.deepEqual([bar.start, bar.end, bar.outcome], [5000, 60000, "done"]);
+  assert.deepEqual(bar.segs.map((s) => s.state), ["queued", "starting", "running", "waiting", "running"]);
+  assert.equal(a.lanes[0].spawnedAt, 5000);
+  assert.equal(a.marks[0].k, "report");
+  assert.equal(a.live, false);
+  assert.equal(a.last, 70000);
+  assert.equal(b.live, true);
+  assert.equal(b.lanes[0].name, "tests");
+  assert.equal(b.lanes[0].bars[0].end, null);
+  // Work that runs across a new message shows in both, open at the seam.
+  const across = core.crewRuns([{ t: 0, k: "ask", text: "a" }, m(10, "x", "running"), { t: 100, k: "ask", text: "b" }, m(150, "x", "done")], 200);
+  assert.equal(across[0].lanes[0].bars[0].after, true);
+  assert.equal(across[1].lanes[0].bars[0].before, true);
+  assert.equal(across[1].lanes[0].bars[0].outcome, "done");
+  assert.equal(across[1].lanes[0].spawnedAt, undefined);
+  // An hour of nothing takes 6 seconds of timeline.
+  const sc = core.squeeze([[0, 10000], [3_610_000, 3_620_000]], 0, 3_620_000);
+  assert.equal(sc.breaks.length, 1);
+  assert.equal(sc.total, 26000);
+  assert.equal(sc.x(10000), 10000);
+  assert.equal(sc.x(3_620_000), 26000);
+  // After a restart, open work and turns close where the log stops.
+  const closed = core.closeLog([{ t: 0, k: "lead", on: true }, m(5, "x", "running")]);
+  assert.deepEqual(closed.slice(2).map((e) => e.k === "lead" ? e.on : e.state), [false, "interrupted"]);
+  // Older crews: a log from what members remember.
+  const fb = core.fallbackLog([{ name: "x", state: "done", startedAt: 1, updatedAt: 9 }]);
+  assert.equal(core.crewRuns(fb, 10)[0].lanes[0].bars[0].outcome, "done");
+  assert.equal(core.span(185000), "3m 05s");
+  assert.equal(core.leadTurnOpen(undefined), false);
+  assert.equal(core.leadTurnOpen([{ t: 0, k: "lead", on: true }, m(1, "x", "running")]), true);
+  assert.equal(core.leadTurnOpen([{ t: 0, k: "lead", on: true }, { t: 2, k: "lead", on: false }]), false);
+});
+
 console.log("crew: all checks passed");

@@ -37,7 +37,6 @@ import { isLightTheme, resolvedTheme } from "./appearance";
 import { CLEAN_THEMES, PIXEL_THEMES } from "./themeCatalog";
 import { updateEditorAppearance } from "./editors";
 import { clearTerminal, pasteIntoTerminal, updateTerminalAppearance } from "./terminals";
-import { ChatView } from "./components/Chat";
 import { takeNotified } from "./notify";
 import { watchTray } from "./tray";
 import { watchPhone } from "./phoneBridge";
@@ -50,8 +49,10 @@ import { AgentSidebar } from "./components/AgentSidebar";
 import { watchRemote } from "./components/Phone";
 import { watchSandboxChats } from "./sandbox/chats";
 import { unforward, usePorts, watchPorts } from "./sandbox/ports";
-import { attach, closeChat, closeStripTab, markUnread, newChat, showStripTab, useChats } from "./chat";
+import { attach, closeChat, markUnread, newChat, useChats } from "./chat";
 import { Workspace } from "./components/Workspace";
+import { XFeed } from "./components/XFeed";
+import { Snowfall } from "./components/Snowfall";
 import { BrowserPane } from "./components/Browser";
 import { ProjectTools } from "./components/ProjectTools";
 import { Splitter, StatusBar, TitleBar } from "./components/Chrome";
@@ -115,14 +116,6 @@ function cycleTab(step: number) {
   selectTab(tabs[(i + step + tabs.length) % tabs.length].id);
 }
 
-/** Ctrl+Tab in the chat view: through its own tabs. */
-function cycleStrip(step: number) {
-  const { strip, termId, activeId } = useChats.getState();
-  if (!strip.length) return;
-  const i = strip.indexOf(termId ? `t:${termId}` : `c:${activeId}`);
-  showStripTab(strip[(i + step + strip.length) % strip.length]);
-}
-
 function cycleProject(step: number) {
   const s = useDesk.getState();
   if (!s.projects.length) return;
@@ -143,16 +136,8 @@ function onKeyDown(e: KeyboardEvent) {
   const cmd = e.metaKey && !e.ctrlKey;
   let handled = true;
 
-  const chat = s.preferences.uiMode === "chat";
-  if (e.ctrlKey && !e.metaKey && e.key === "Tab") { if (chat) cycleStrip(e.shiftKey ? -1 : 1); else cycleTab(e.shiftKey ? -1 : 1); }
+  if (e.ctrlKey && !e.metaKey && e.key === "Tab") cycleTab(e.shiftKey ? -1 : 1);
   else if (!cmd) handled = false;
-  // In chat view ⌘W closes the chat, and keys that act on the hidden tabs do nothing.
-  else if (chat && e.key === "w" && !e.shiftKey) {
-    const { activeId, termId } = useChats.getState();
-    if (termId) { closeStripTab(`t:${termId}`); closeTab(termId); }
-    else if (activeId) closeChat(activeId);
-  }
-  else if (chat && (e.code === "Backslash" || e.code === "BracketLeft" || e.code === "BracketRight" || (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) || (!e.shiftKey && (e.key === "k" || e.key === "s")))) handled = true;
   else if (e.key.toLowerCase() === "p" && e.shiftKey) s.setCommandOpen(!s.commandOpen);
   else if (e.key.toLowerCase() === "f" && e.shiftKey) s.setLayout({ filesOpen: true, panel: "search" });
   // ⌥ changes the typed character on macOS, so match the physical key.
@@ -163,8 +148,8 @@ function onKeyDown(e: KeyboardEvent) {
   else if (e.key.toLowerCase() === "t" && e.shiftKey && project) s.setModal({ kind: "worktree", projectId: project.id });
   else if (e.key.toLowerCase() === "d" && e.shiftKey && !e.altKey && !inEditor(e)) s.setModal({ kind: "crew" });
   else if (e.key === ",") s.setModal({ kind: "settings" });
-  // In chat view the same keys start chats; ⌘J still opens a shell tab.
-  else if (chat && project && !e.shiftKey && !e.altKey && (e.key === "n" || e.key === "t" || (e.key === "d" && !inEditor(e)) || e.key === "e")) newChat(project.id, e.key === "e" ? "codex" : e.key === "n" ? undefined : "claude");
+  // ⌘N: a new chat (the agent you last chatted with). ⌘T/⌘D/⌘E/⌘J: CLI tabs and a shell.
+  else if (e.key === "n" && !e.shiftKey && !e.altKey && project) newChat(project.id);
   else if (e.key === "t" && !e.shiftKey && project) openTerminal(project.id, "claude");
   // ⌘D/⌘E/⌘J open Claude Code, Codex or a shell in the selected project. In the
   // editor ⌘D keeps its "select next occurrence" meaning.
@@ -262,9 +247,9 @@ function clearVisibleAttention() {
 /** Folders dropped anywhere become projects; files dropped on a terminal are pasted as paths. */
 async function onDrop(paths: string[], x: number, y: number) {
   const over = document.elementFromPoint(x, y);
-  const chats = useChats.getState();
-  if (over?.closest(".chat-main") && chats.activeId && !chats.termId) {
-    attach(chats.activeId, paths);
+  const chatId = over?.closest<HTMLElement>(".chat-pane")?.dataset.chatId;
+  if (chatId && useChats.getState().chats[chatId]) {
+    attach(chatId, paths);
     return;
   }
   const target = over?.closest<HTMLElement>(".term-host");
@@ -344,7 +329,7 @@ export function App() {
         if (!focused) return;
         takeNotified();
         const chat = useChats.getState();
-        if (useDesk.getState().preferences.uiMode === "chat" && chat.activeId && !chat.termId && chat.chats[chat.activeId]?.unread) markUnread(chat.activeId, false);
+        if (chat.activeId && chat.chats[chat.activeId]?.unread) markUnread(chat.activeId, false);
         void refreshIdentities();
         clearVisibleAttention();
         // Catches anything the file watcher can't see, like staging in a worktree from outside.
@@ -391,12 +376,20 @@ export function App() {
             <Splitter value={layout.sidebarWidth} side="left" min={190} max={420} onChange={(v) => setLayout({ sidebarWidth: v })} />
           </>
         )}
-        {preferences.uiMode === "chat" ? <ChatView /> : <Workspace />}
+        <Workspace />
         {layout.browserOpen && (
           <>
             <Splitter value={layout.browserWidth ?? 560} side="right" min={320} max={1400} onChange={(v) => setLayout({ browserWidth: v })} />
             <div className="col browser-col" style={{ width: layout.browserWidth ?? 560 }}>
               <BrowserPane />
+            </div>
+          </>
+        )}
+        {layout.xFeedOpen && isMain && (
+          <>
+            <Splitter value={layout.xFeedWidth ?? 400} side="right" min={300} max={720} onChange={(v) => setLayout({ xFeedWidth: v })} />
+            <div className="col x-feed-col" style={{ width: layout.xFeedWidth ?? 400 }}>
+              <XFeed />
             </div>
           </>
         )}
@@ -410,6 +403,7 @@ export function App() {
         )}
       </div>
       {preferences.showStatusBar && <StatusBar />}
+      <Snowfall />
       <ModalLayer />
       <QuickOpen />
       <CommandPalette />

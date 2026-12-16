@@ -68,6 +68,19 @@ export interface Crew {
   allowed: string[];
   maxParallel: number;
   permission: CrewPermission;
+  /** false: crew all work in the project folder itself (no Git needed). Older crews have none: worktrees. */
+  worktrees?: boolean;
+  /** Shown at the top of the sidebar. */
+  pinned?: boolean;
+  /** Pick by usage: crew go on the accounts with the most 5-hour room, and the lead keeps off
+   *  its own (pickWorker). Older crews have none: off. */
+  byUsage?: boolean;
+  /** What happened when, for the timeline. Crews from before it have none. */
+  log?: CrewEvent[];
+  /** The timeline is folded away (it keeps recording). */
+  timelineClosed?: boolean;
+  /** Member groups (running, done, stopped…) folded on the board. */
+  closedGroups?: string[];
   /** Agents the user picked for a job. Crews saved before roles have none. */
   roles?: Partial<Record<CrewRole, CrewSeat>>;
   members: CrewMember[];
@@ -242,8 +255,9 @@ export function reportText(changed: MemberView[], all: MemberView[], label: (too
 }
 
 /** What the lead is told, on top of the user's goal. */
-export function leadInstructions(opts: { maxParallel: number; permission: CrewPermission; agents: string; roles?: Partial<Record<CrewRole, string>> }) {
+export function leadInstructions(opts: { maxParallel: number; permission: CrewPermission; agents: string; roles?: Partial<Record<CrewRole, string>>; shared?: boolean; byUsage?: boolean }) {
   const set = CREW_ROLES.filter((r) => opts.roles?.[r]);
+  const shared = !!opts.shared;
   return [
     "You are a crew lead inside Desk, a macOS app for coding agents. You plan and delegate; your crew does the work.",
     "Your crew are other coding agents (Claude Code, Codex, Gemini CLI and others) that Desk runs with the user's own accounts.",
@@ -252,18 +266,23 @@ export function leadInstructions(opts: { maxParallel: number; permission: CrewPe
     "  desk crew send <name> -- \"<message>\" | desk crew list | desk crew read <name> [--full] | desk crew stop <name> | desk crew report \"<one line>\"",
     "Desk already greeted the user for you, so don't introduce yourself again. If they say hello, ask a question or think out loud, just answer, without spawning anyone. If what they want is unclear, ask one short question first. Spawn crew only once there's work to do.",
     "How to work:",
-    "1. Read enough of the project to plan. Split the goal into independent tasks; each crew member gets its own git worktree and branch, so tasks must not depend on each other's unmerged edits.",
-    `2. Spawn crew with complete, self-contained tasks (what to change, how to verify, and to commit on its branch when done). At most ${opts.maxParallel} run at once; more are queued.`,
+    shared
+      ? "1. Read enough of the project to plan. Every crew member works in the same project folder (no separate worktrees or branches), so give parallel crew tasks that touch different files, and run dependent work one after another."
+      : "1. Read enough of the project to plan. Split the goal into independent tasks; each crew member gets its own git worktree and branch, so tasks must not depend on each other's unmerged edits.",
+    shared
+      ? `2. Spawn crew with complete, self-contained tasks (what to change, which files are theirs, and how to verify). At most ${opts.maxParallel} run at once; more are queued.`
+      : `2. Spawn crew with complete, self-contained tasks (what to change, how to verify, and to commit on its branch when done). At most ${opts.maxParallel} run at once; more are queued.`,
     "3. Pick agents on purpose: e.g. one for implementation, a different one for tests or review. Use --readonly for audits and research.",
+    ...(opts.byUsage ? [`Mind usage limits: each account shows how much of its 5-hour limit is left. Give the biggest jobs to the accounts with the most room, and keep crew off your own account and any under ${LOW_ROOM}% unless nothing else fits. Leave out --account and Desk picks the one with most room. desk crew agents shows the current numbers.`] : []),
     ...(set.length ? [
       `The user chose who does these jobs: ${set.map((r) => `${r} = ${opts.roles![r]}`).join("; ")}.`,
       `Always spawn those jobs with ${set.map((r) => `--role ${r}`).join(" or ")} and without --agent, --account, --model or --effort: Desk fills them in.${set.includes("coder") ? " Every implementation task is a coder." : ""}${set.includes("reviewer") ? " When an implementation finishes, spawn a reviewer to review its branch before you call it ready; name the branch in its task." : ""}`,
     ] : []),
     "4. After spawning, END YOUR TURN. Do not poll or sleep. Desk wakes you with a <crew-report> message when crew finish, fail, or need the user.",
-    "5. On a report: check results (desk crew read, git diff on their branches), send follow-ups or spawn fixes, or finish.",
-    "6. Never merge branches or push yourself. When work is ready, tell the user which branches to review and merge.",
+    shared ? "5. On a report: check results (desk crew read, and the files they changed), send follow-ups or spawn fixes, or finish." : "5. On a report: check results (desk crew read, git diff on their branches), send follow-ups or spawn fixes, or finish.",
+    shared ? "6. Never push. When work is ready, tell the user what changed and where." : "6. Never merge branches or push yourself. When work is ready, tell the user which branches to review and merge.",
     "7. Keep the user's attention for what needs them. After each turn run desk crew report with a one-line status, and end with a short summary: done, in progress, needs you.",
-    opts.permission === "full" ? "Crew run without asking, each in its own worktree." : opts.permission === "ask" ? "Crew ask the user before edits or commands; a crew member waiting on the user shows as waiting." : opts.permission === "auto" ? "Crew edit their own worktree without asking." : "Crew are read-only: they can read and report, not change files.",
+    opts.permission === "full" ? (shared ? "Crew run without asking, in the project folder." : "Crew run without asking, each in its own worktree.") : opts.permission === "ask" ? "Crew ask the user before edits or commands; a crew member waiting on the user shows as waiting." : opts.permission === "auto" ? (shared ? "Crew edit the project folder without asking." : "Crew edit their own worktree without asking.") : "Crew are read-only: they can read and report, not change files.",
     ...(opts.permission === "readonly" ? [] : ["The user can change this at any time in Desk, so go by how the crew shows up, not only by this."]),
     `Agents and accounts available: ${opts.agents}`,
   ].join("\n");
@@ -274,4 +293,232 @@ export function startable(members: CrewMember[], maxParallel: number) {
   const running = members.filter((m) => busy(m.state)).length;
   const free = Math.max(0, maxParallel - running);
   return members.filter((m) => m.state === "queued").slice(0, free);
+}
+
+// Spreading work by usage: the lead talks little and mostly waits, so it goes on the account
+// with the least 5-hour room that can still carry it; the crew, who do the heavy work, get the rest.
+
+/** An account and how much of its 5-hour limit is left (null: Desk doesn't know). */
+export interface Room { id: string; kind: Agent; left: number | null }
+
+/** Percent left an account needs to lead a crew. */
+export const LEAD_FLOOR = 20;
+/** Below this, crew go elsewhere when they can. */
+export const LOW_ROOM = 15;
+/** Unknown room counts as this much. */
+const UNKNOWN = 50;
+const roomOf = (r: Room) => r.left ?? UNKNOWN;
+
+/** The lead's account: Claude Code or Codex if there are any (they follow the crew rules
+ *  best), the one with the least room still above LEAD_FLOOR; if none is, the one with most. */
+export function pickLead(rooms: Room[]): Room | undefined {
+  const strong = rooms.filter((r) => r.kind === "claude" || r.kind === "codex");
+  const pool = strong.length ? strong : rooms;
+  const kindRank = (r: Room) => (r.kind === "claude" ? 0 : 1);
+  const able = pool.filter((r) => roomOf(r) >= LEAD_FLOOR);
+  if (able.length) return [...able].sort((a, b) => roomOf(a) - roomOf(b) || kindRank(a) - kindRank(b))[0];
+  return [...pool].sort((a, b) => roomOf(b) - roomOf(a) || kindRank(a) - kindRank(b))[0];
+}
+
+/** A crew member's account when the lead didn't name one: the most room, counting the crew
+ *  already busy on each, and the lead's own account only when nothing else is left. */
+export function pickWorker(rooms: Room[], leadAccount?: string, busyOn: Record<string, number> = {}): Room | undefined {
+  const score = (r: Room) => roomOf(r) - 10 * (busyOn[r.id] ?? 0);
+  const others = rooms.filter((r) => r.id !== leadAccount);
+  const pool = others.some((r) => roomOf(r) >= LOW_ROOM) || !rooms.some((r) => r.id === leadAccount) ? others : rooms;
+  return [...(pool.length ? pool : rooms)].sort((a, b) => score(b) - score(a))[0];
+}
+
+// The timeline: a log of what happened when, cut into runs (one per message from the user)
+// and drawn as a waterfall. Everything here is pure so tests/crew.mjs can check it.
+
+export type CrewEvent =
+  /** The user wrote to the lead: a new run starts. */
+  | { t: number; k: "ask"; text: string }
+  /** The lead's turn started (on) or ended. */
+  | { t: number; k: "lead"; on: boolean }
+  | { t: number; k: "member"; name: string; state: MemberState }
+  /** The lead sent a member a follow-up. */
+  | { t: number; k: "send"; name: string }
+  /** Desk woke the lead with news from these members. */
+  | { t: number; k: "report"; names: string[] };
+
+export const LOG_MAX = 800;
+
+/** A message on one line, short enough for the timeline's header. */
+export const oneLineText = (text: string) => clip(text.replace(/\s+/g, " "), 140);
+
+/** The log with one more event, oldest dropped past LOG_MAX. */
+export function logged(log: CrewEvent[] | undefined, e: CrewEvent): CrewEvent[] {
+  const next = [...(log ?? []), e];
+  return next.length > LOG_MAX ? next.slice(-LOG_MAX) : next;
+}
+
+/** Whether the log has the lead mid-turn. */
+export function leadTurnOpen(log: CrewEvent[] | undefined): boolean {
+  for (let i = (log?.length ?? 0) - 1; i >= 0; i--) { const e = log![i]; if (e.k === "lead") return e.on; }
+  return false;
+}
+
+/** After a restart nothing is running: open turns and work end where the log stops. */
+export function closeLog(log: CrewEvent[] | undefined): CrewEvent[] | undefined {
+  if (!log?.length) return log;
+  const t = log[log.length - 1].t;
+  const out = [...log];
+  const lastLead = [...log].reverse().find((e) => e.k === "lead");
+  if (lastLead?.k === "lead" && lastLead.on) out.push({ t, k: "lead", on: false });
+  const states = new Map<string, MemberState>();
+  for (const e of log) if (e.k === "member") states.set(e.name, e.state);
+  for (const [name, state] of states) if (state === "queued" || busy(state)) out.push({ t, k: "member", name, state: "interrupted" });
+  return out;
+}
+
+/** A log for crews made before there was one, from what their members remember. */
+export function fallbackLog(members: Pick<CrewMember, "name" | "state" | "startedAt" | "updatedAt">[]): CrewEvent[] {
+  const out: CrewEvent[] = [];
+  for (const m of members) {
+    out.push({ t: m.startedAt, k: "member", name: m.name, state: settled(m.state) ? "running" : m.state });
+    if (settled(m.state)) out.push({ t: Math.max(m.startedAt, m.updatedAt), k: "member", name: m.name, state: m.state });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+/** A stretch in one state. end null: still going. */
+export interface TlSeg { start: number; end: number | null; state: MemberState }
+/** One unbroken piece of work: a lead turn, or a member from start to finish. */
+export interface TlBar {
+  start: number;
+  end: number | null;
+  segs: TlSeg[];
+  /** How it ended, when it ended in this run. */
+  outcome?: MemberState;
+  /** Started in an earlier run. */
+  before?: boolean;
+  /** Goes on into the next run. */
+  after?: boolean;
+}
+export interface TlLane { name: string; bars: TlBar[]; spawnedAt?: number }
+export interface TlMark { t: number; k: "send" | "report"; names: string[] }
+export interface TlRun {
+  start: number;
+  /** When the next run starts; null for the latest. */
+  end: number | null;
+  text: string;
+  lead: TlBar[];
+  lanes: TlLane[];
+  marks: TlMark[];
+  /** Something is still going. */
+  live: boolean;
+  /** The last moment anything happened (now, while live). */
+  last: number;
+}
+
+const active = (s: MemberState) => s === "queued" || busy(s);
+
+/** Every bar in the whole log, per member ("" is the lead). */
+function allBars(log: CrewEvent[]): Map<string, TlBar[]> {
+  const bars = new Map<string, TlBar[]>();
+  const open = new Map<string, TlBar>();
+  const add = (name: string, b: TlBar) => bars.set(name, [...(bars.get(name) ?? []), b]);
+  for (const e of log) {
+    if (e.k === "lead") {
+      const cur = open.get("");
+      if (e.on && !cur) { const b: TlBar = { start: e.t, end: null, segs: [{ start: e.t, end: null, state: "running" }] }; open.set("", b); add("", b); }
+      if (!e.on && cur) { cur.end = e.t; cur.segs[0].end = e.t; cur.outcome = "done"; open.delete(""); }
+    } else if (e.k === "member") {
+      const cur = open.get(e.name);
+      const last = cur?.segs[cur.segs.length - 1];
+      if (last && last.state === e.state) continue;
+      if (last) last.end = e.t;
+      if (active(e.state)) {
+        if (cur) cur.segs.push({ start: e.t, end: null, state: e.state });
+        else { const b: TlBar = { start: e.t, end: null, segs: [{ start: e.t, end: null, state: e.state }] }; open.set(e.name, b); add(e.name, b); }
+      } else if (cur) { cur.end = e.t; cur.outcome = e.state; open.delete(e.name); }
+    }
+  }
+  return bars;
+}
+
+/** Part of a bar inside [from, to). */
+function clipBar(b: TlBar, from: number, to: number | null): TlBar | null {
+  const end = b.end ?? Infinity;
+  if (b.start >= (to ?? Infinity) || end <= from) return null;
+  if (b.start === end && (b.start < from || (to != null && b.start >= to))) return null;
+  const before = b.start < from;
+  const after = to != null && end > to;
+  const segs = b.segs
+    .map((s) => ({ ...s, start: Math.max(s.start, from), end: after ? Math.min(s.end ?? Infinity, to!) : s.end }))
+    .filter((s) => (s.end ?? Infinity) > s.start || s.end === s.start);
+  return { start: Math.max(b.start, from), end: after ? to : b.end, segs, ...(after ? {} : b.outcome ? { outcome: b.outcome } : {}), ...(before ? { before } : {}), ...(after ? { after } : {}) };
+}
+
+/** The log as runs: one per message from the user, oldest first. */
+export function crewRuns(log: CrewEvent[], now: number): TlRun[] {
+  if (!log.length) return [];
+  const asks = log.filter((e): e is Extract<CrewEvent, { k: "ask" }> => e.k === "ask");
+  const starts = asks.map((a) => ({ t: a.t, text: a.text }));
+  // Work from before the first message (older logs) gets a run of its own.
+  if (!starts.length || log[0].t < starts[0].t) starts.unshift({ t: log[0].t, text: "" });
+  const bars = allBars(log);
+  return starts.map((s, i) => {
+    const end = i + 1 < starts.length ? starts[i + 1].t : null;
+    const inRun = (t: number) => t >= s.t && (end == null || t < end);
+    const lead = (bars.get("") ?? []).map((b) => clipBar(b, s.t, end)).filter((b): b is TlBar => !!b);
+    const lanes: TlLane[] = [];
+    for (const [name, list] of bars) {
+      if (!name) continue;
+      const mine = list.map((b) => clipBar(b, s.t, end)).filter((b): b is TlBar => !!b);
+      if (!mine.length) continue;
+      const spawn = log.find((e) => e.k === "member" && e.name === name && inRun(e.t));
+      lanes.push({ name, bars: mine, ...(spawn && !mine[0].before ? { spawnedAt: mine[0].start } : {}) });
+    }
+    lanes.sort((a, b) => a.bars[0].start - b.bars[0].start);
+    const marks: TlMark[] = log.filter((e) => (e.k === "send" || e.k === "report") && inRun(e.t))
+      .map((e) => e.k === "send" ? { t: e.t, k: "send" as const, names: [e.name] } : { t: e.t, k: "report" as const, names: (e as { names: string[] }).names });
+    const every = [...lead, ...lanes.flatMap((l) => l.bars)];
+    const live = every.some((b) => b.end == null);
+    const times = [s.t, ...every.map((b) => b.end ?? now), ...marks.map((m) => m.t)];
+    return { start: s.t, end, text: s.text, lead, lanes, marks, live, last: live ? now : Math.max(...times) };
+  });
+}
+
+/** Time on the timeline: quiet gaps longer than `gap` shrink to `squeezed`, so a run that
+ *  waited on the user for an hour still fits. x(t) is in squeezed milliseconds from the start. */
+export interface TlScale { total: number; x(t: number): number; breaks: { at: number; ms: number }[]; pieces: { t0: number; t1: number; c0: number; k: number }[] }
+
+export function squeeze(spans: [number, number][], start: number, end: number, gap = 120_000, squeezed = 6_000): TlScale {
+  const merged: [number, number][] = [];
+  for (const [a, b] of spans.map(([a, b]) => [Math.max(a, start), Math.min(Math.max(a, b), end)] as [number, number]).filter(([a, b]) => b >= a).sort((p, q) => p[0] - q[0])) {
+    const last = merged[merged.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else merged.push([a, b]);
+  }
+  const pieces: TlScale["pieces"] = [];
+  const breaks: TlScale["breaks"] = [];
+  let c = 0, t = start;
+  const plain = (to: number) => { if (to > t) { pieces.push({ t0: t, t1: to, c0: c, k: 1 }); c += to - t; t = to; } };
+  for (const [a, b] of merged) {
+    if (a - t > gap) {
+      breaks.push({ at: c, ms: a - t });
+      pieces.push({ t0: t, t1: a, c0: c, k: squeezed / (a - t) });
+      c += squeezed; t = a;
+    } else plain(a);
+    plain(b);
+  }
+  if (end - t > gap) { breaks.push({ at: c, ms: end - t }); pieces.push({ t0: t, t1: end, c0: c, k: squeezed / (end - t) }); c += squeezed; t = end; }
+  else plain(end);
+  const x = (time: number) => {
+    if (time <= start) return 0;
+    for (const p of pieces) if (time <= p.t1) return p.c0 + (time - p.t0) * p.k;
+    return c;
+  };
+  return { total: Math.max(c, 1), x, breaks, pieces };
+}
+
+/** "45s", "3m 05s", "1h 12m". */
+export function span(ms: number) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
 }

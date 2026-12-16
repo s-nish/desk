@@ -80,39 +80,47 @@ export function deleteConversation(t: Target) {
     onConfirm: async () => {
       // A lead's crew goes with it; its chat can then close like any other.
       chatExtras.leadDeleted(t.tool, t.chat?.id, id);
-      // Stop and close everything showing this conversation first.
-      for (const c of Object.values(useChats.getState().chats)) {
-        if (c.id === t.chat?.id || (id && c.tool === t.tool && c.sessionId === id)) closeChat(c.id);
-      }
-      if (id) {
-        for (const tab of useDesk.getState().tabs) {
-          if (tab.type === "terminal" && tab.tool === t.tool && (tab.sessionId === id || tab.resume === id)) closeTab(tab.id);
-        }
-      }
-      if (!saved || !id) return;
-      if (acp) {
-        forgetAcp(t.tool, id);
-        setTitle(t.tool, id, null);
-        useChats.setState((s) => ({
-          sessions: Object.fromEntries(Object.entries(s.sessions).map(([path, list]) => [path, list.filter((x) => !(x.tool === t.tool && x.id === id))])),
-        }));
-        changed();
-        useDesk.getState().toast("Removed from Desk.");
-        return;
-      }
       const dir = t.session?.dir ?? desk.accounts.find((a) => a.id === t.chat?.accountId)?.dir ?? null;
-      const cwd = t.session?.cwd ?? t.chat?.cwd ?? "";
-      try {
-        await ipc.sessionTrash(t.tool as "claude" | "codex", dir, cwd, id);
-        setTitle(t.tool, id, null);
-        useChats.setState((s) => ({
-          sessions: Object.fromEntries(Object.entries(s.sessions).map(([path, list]) => [path, list.filter((x) => !(x.tool === t.tool && x.id === id))])),
-        }));
-        changed();
-        useDesk.getState().toast("Moved to the Trash.");
-      } catch (e) {
-        useDesk.getState().toast(`Couldn't delete it: ${errorText(e)}`, "error");
-      }
+      const done = await discardConversation({ tool: t.tool, chatId: t.chat?.id, id, saved, dir, cwd: t.session?.cwd ?? t.chat?.cwd ?? "" });
+      if (done === "trashed") useDesk.getState().toast("Moved to the Trash.");
+      else if (done === "forgotten") useDesk.getState().toast("Removed from Desk.");
+      else if (typeof done === "object") useDesk.getState().toast(`Couldn't delete it: ${done.error}`, "error");
     },
   });
+}
+
+/** Closes a conversation everywhere and, if it was saved, moves its transcript to the Trash
+ *  (Claude Code, Codex) or forgets it (ACP agents keep their own copy). No questions asked:
+ *  the caller has. */
+export async function discardConversation(o: { tool: Agent; chatId?: string | null; id: string | null; saved?: boolean; dir: string | null; cwd: string }): Promise<"closed" | "trashed" | "forgotten" | { error: string }> {
+  const { tool, id } = o;
+  // Stop and close everything showing this conversation first.
+  for (const c of Object.values(useChats.getState().chats)) {
+    if (c.id === o.chatId || (id && c.tool === tool && c.sessionId === id)) closeChat(c.id);
+  }
+  if (id) {
+    for (const tab of useDesk.getState().tabs) {
+      if (tab.type === "terminal" && tab.tool === tool && (tab.sessionId === id || tab.resume === id)) closeTab(tab.id);
+    }
+  }
+  if (!id || o.saved === false) return "closed";
+  const drop = () => useChats.setState((s) => ({
+    sessions: Object.fromEntries(Object.entries(s.sessions).map(([path, list]) => [path, list.filter((x) => !(x.tool === tool && x.id === id))])),
+  }));
+  if (isAcpAgent(tool)) {
+    forgetAcp(tool, id);
+    setTitle(tool, id, null);
+    drop();
+    changed();
+    return "forgotten";
+  }
+  try {
+    await ipc.sessionTrash(tool as "claude" | "codex", o.dir, o.cwd, id);
+    setTitle(tool, id, null);
+    drop();
+    changed();
+    return "trashed";
+  } catch (e) {
+    return { error: errorText(e) };
+  }
 }

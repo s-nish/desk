@@ -1,10 +1,10 @@
 // The sidebar's Crews: every crew you've created, in any project, open or not.
 
 import { useEffect, useState } from "react";
-import { ChevronDown, Ellipsis, ExternalLink, Pencil, Plus, Smile, Trash2 } from "lucide-react";
+import { ChevronDown, Ellipsis, ExternalLink, Pencil, Pin, PinOff, Plus, Smile, Trash2, Users } from "lucide-react";
 import { TOOL_LABEL, useDesk } from "../store";
 import { useChats } from "../chat";
-import { openCrew, peekMember, renameCrew, useCrewActivity, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
+import { openCrew, peekMember, renameCrew, setCrewPinned, useCrewActivity, useCrewName, useCrewPeek, useCrews, type Crew, type CrewMember } from "../crew";
 import { petFor } from "../crewPets";
 import { crewLine, crewUpdated, settled } from "../crewCore";
 import { ToolGlyph, shortTime } from "./Chat";
@@ -14,7 +14,9 @@ import { PetTile } from "./CrewPet";
 import { openMenu } from "./Menu";
 import type { Project } from "../types";
 
-export function CrewList({ query }: { query: string }) {
+/** Pinned crews, at the top of the sidebar; or the rest, under Crews. */
+export function CrewList({ query, pinned = false }: { query: string; pinned?: boolean }) {
+  const layout = useDesk((s) => s.layout);
   const crews = useCrews((s) => s.crews);
   const projects = useDesk((s) => s.projects);
   // Keeps the times current.
@@ -22,18 +24,24 @@ export function CrewList({ query }: { query: string }) {
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t); }, []);
   const list = Object.values(crews)
     .map((crew) => ({ crew, project: projects.find((p) => p.id === crew.projectId) }))
-    .filter((x): x is { crew: Crew; project: Project } => !!x.project)
+    .filter((x): x is { crew: Crew; project: Project } => !!x.project && !!x.crew.pinned === pinned)
     .sort((a, b) => b.crew.createdAt - a.crew.createdAt);
+  // Folding is remembered with the account groups' (one list of folded sidebar sections).
+  const key = pinned ? "@pinned" : "@crews";
+  const closed = layout.closedAccounts ?? [];
+  const open = !closed.includes(key);
   if (!list.length) return null;
   return (
-    <section className="side-section crews">
+    <section className={"side-section crews" + (pinned ? " is-pinned" : "")}>
       <header className="side-header">
-        <h2>Crews <span className="section-count">{list.length}</span></h2>
-        <button className="icon-btn" aria-label="Create a crew" title="New crew (⇧⌘D)" onClick={() => useDesk.getState().setModal({ kind: "crew" })}><Plus size={15} /></button>
+        <button className="section-toggle" aria-expanded={open} onClick={() => useDesk.getState().setLayout({ closedAccounts: open ? [...closed, key] : closed.filter((x) => x !== key) })}>
+          <ChevronDown size={13} className={open ? "" : "is-collapsed"} />{pinned ? <Pin size={13} className="section-icon" /> : <Users size={13} className="section-icon" />}{pinned ? "Pinned" : "Crews"}<span className="section-count">{list.length}</span>
+        </button>
+        {!pinned && <button className="icon-btn" aria-label="Create a crew" title="New crew (⇧⌘D)" onClick={() => useDesk.getState().setModal({ kind: "crew" })}><Plus size={15} /></button>}
       </header>
-      <div className="side-scroll">
+      {open && <div className="side-scroll">
         {list.map(({ crew, project }) => <CrewEntry key={crew.id ?? crew.leadId} crew={crew} project={project} query={query} />)}
-      </div>
+      </div>}
     </section>
   );
 }
@@ -42,10 +50,8 @@ function CrewEntry({ crew, project, query }: { crew: Crew; project: Project; que
   const name = useCrewName(crew);
   const { thinking, asking, needsYou, busy } = useCrewActivity(crew);
   const unread = useChats((s) => !!s.chats[crew.leadId]?.unread);
-  const onScreen = useChats((s) => (s.termId ? null : s.activeId));
-  const chatMode = useDesk((s) => s.preferences.uiMode === "chat");
+  const shown = useChats((s) => s.activeId);
   const peeked = useCrewPeek((s) => s.chatId);
-  const shown = chatMode ? onScreen : null;
   const active = shown === crew.leadId;
   const working = crew.members.some((m) => !settled(m.state));
   const memberShown = crew.members.some((m) => m.chatId && m.chatId === shown);
@@ -71,8 +77,11 @@ function CrewEntry({ crew, project, query }: { crew: Crew; project: Project; que
         },
       }),
     },
+    crew.pinned
+      ? { label: "Unpin", icon: <PinOff size={14} />, onSelect: () => setCrewPinned(crew.leadId, false) }
+      : { label: "Pin to top", icon: <Pin size={14} />, onSelect: () => setCrewPinned(crew.leadId, true) },
     { label: "Change icon…", icon: <Smile size={14} />, onSelect: () => useDesk.getState().setModal({ kind: "crewIcon", leadId: crew.leadId }) },
-    { label: "Remove…", icon: <Trash2 size={14} />, danger: true, onSelect: () => confirmRemoveCrew(crew, name) },
+    { label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => confirmRemoveCrew(crew, name) },
   ];
 
   return (
@@ -94,7 +103,7 @@ function CrewEntry({ crew, project, query }: { crew: Crew; project: Project; que
               <button className={"crew-fold" + (open ? " is-open" : "")} aria-expanded={open} aria-label={`Crew of ${name}`} onClick={(e) => { e.stopPropagation(); setChoice(!open); }}><ChevronDown size={12} /></button>
             )}
             <span className="chat-row-time">{shortTime(crewUpdated(crew))}</span>
-            <button className="icon-btn row-more" aria-label={`Actions for ${name}`} title="Open, rename, change icon, remove" onClick={(e) => { e.stopPropagation(); openMenu(e.currentTarget, menu()); }}><Ellipsis size={14} /></button>
+            <button className="icon-btn row-more" aria-label={`Actions for ${name}`} title="Open, rename, pin, change icon, remove" onClick={(e) => { e.stopPropagation(); openMenu(e.currentTarget, menu()); }}><Ellipsis size={14} /></button>
           </span>
           <span className="crew-row-sub">
             <span><b>{line}</b> · {project.name}</span>
@@ -114,7 +123,7 @@ function CrewEntry({ crew, project, query }: { crew: Crew; project: Project; que
 function MemberEntry({ crew, member: m, active }: { crew: Crew; member: CrewMember; active: boolean }) {
   // Its own tab if it has one, otherwise beside its lead.
   const show = () => {
-    if (m.chatId && useChats.getState().strip.includes(`c:${m.chatId}`)) return openChatTab(m.chatId);
+    if (m.chatId && useDesk.getState().tabs.some((t) => t.id === m.chatId)) return openChatTab(m.chatId);
     const leadId = openCrew(crew.leadId);
     if (leadId) peekMember(leadId, m.name);
   };

@@ -16,11 +16,11 @@ try {
   await page.getByRole('heading', { name: 'studio', exact: true }).waitFor();
   // Command palette is discoverable and handles keyboard selection.
   await page.getByRole('button', { name: 'Open command palette' }).click();
-  await page.getByRole('combobox').fill('theme light');
+  await page.getByRole('combobox', { name: 'Search commands' }).fill('theme light');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'paper');
   await page.keyboard.press('Meta+Shift+p');
-  await page.getByRole('combobox').fill('open file');
+  await page.getByRole('combobox', { name: 'Search commands' }).fill('open file');
   await page.keyboard.press('Enter');
   await page.getByPlaceholder('Open a file in studio').fill('a.ts');
   await page.keyboard.press('Enter');
@@ -78,7 +78,7 @@ try {
   await page.getByRole('button', { name: 'Restart Shell' }).click();
   await page.locator('.xterm').waitFor();
   // Search replacement skips open dirty files and updates safe files.
-  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.locator('button[title="Search"][aria-pressed]').click();
   await page.getByLabel('Search project text').fill('hello');
   await page.getByText('2 matches in 2 files', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Replace…', exact: true }).click();
@@ -124,7 +124,7 @@ try {
   assert.equal(await page.locator('.workspace-pane:visible').count(), 1);
   await page.setViewportSize({ width: 960, height: 600 });
   await page.getByRole('button', { name: 'Open command palette' }).click();
-  await page.getByRole('combobox').fill('no-such-command-zzzz');
+  await page.getByRole('combobox', { name: 'Search commands' }).fill('no-such-command-zzzz');
   await page.getByText('No matching commands.').waitFor();
   await page.keyboard.press('Escape');
   if (process.env.DESK_SCREENSHOT) await page.screenshot({ path: process.env.DESK_SCREENSHOT });

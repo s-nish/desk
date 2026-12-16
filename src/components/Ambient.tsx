@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { useDesk } from "../store";
 import { resolvedTheme } from "../appearance";
 import { CLEAN_THEMES, PIXEL_THEMES } from "../themeCatalog";
+import { SCENES } from "./scenes";
+import { BAYER, type Scene } from "./scenes/grid";
 
 /** Whether the resolved theme uses the full pixel styling layer (serif display,
  *  pill buttons). The backdrop itself shows on every theme but the clean ones. */
@@ -28,8 +30,6 @@ function rgbOf(color: string): string | null {
   return m ? m[1].split(",").slice(0, 3).map((x) => x.trim()).join(", ") : null;
 }
 
-// 4×4 ordered (Bayer) dither thresholds, 0..1.
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
 
 /**
  * Backdrop for every theme but the clean ones: a glow over a warm base, vertical light streaks and
@@ -60,15 +60,17 @@ function Backdrop({ variant }: { variant: "full" | "strip" }) {
     const fps = variant === "strip" ? 12 : 24;
     let raf = 0;
     let last = 0;
+    let seconds = 4;
+    let scene: Scene | undefined;
     let colors = { wave: "2, 151, 222", spark: "252, 115, 77", alpha: 0.42, star: "255, 255, 255", light: false };
 
-    // Pixel themes set --wave-rgb etc.; every other theme borrows its accent
-    // (neutral themes get soft greys) with a cantaloupe spark.
+    // Pixel themes supply their own colors. Neutral themes borrow the accent.
     const readColors = () => {
       const root = document.documentElement;
       const css = getComputedStyle(root);
       const light = root.dataset.colorScheme === "light";
       const accent = rgbOf(css.getPropertyValue("--ui-accent")) ?? rgbOf(css.getPropertyValue("--accent")) ?? rgbOf(css.getPropertyValue("--text")) ?? colors.wave;
+
       colors = {
         wave: css.getPropertyValue("--wave-rgb").trim() || accent,
         spark: css.getPropertyValue("--spark-rgb").trim() || "252, 115, 77",
@@ -76,6 +78,8 @@ function Backdrop({ variant }: { variant: "full" | "strip" }) {
         star: light ? "20, 20, 20" : "255, 255, 255",
         light,
       };
+
+      return SCENES[css.getPropertyValue("--scene").trim()];
     };
 
     const resize = () => {
@@ -89,6 +93,9 @@ function Backdrop({ variant }: { variant: "full" | "strip" }) {
       const w = canvas.clientWidth, h = canvas.clientHeight;
       const t = time / 1000;
       ctx.clearRect(0, 0, w, h);
+
+      if (scene) return scene(t);
+
       const cell = variant === "strip" ? 4 : 5, gap = variant === "strip" ? 3 : 4, step = cell + gap;
       const cols = Math.ceil(w / step), rows = Math.ceil(h / step);
       const levels = 6;
@@ -157,22 +164,46 @@ function Backdrop({ variant }: { variant: "full" | "strip" }) {
     const loop = (time: number) => {
       raf = requestAnimationFrame(loop);
       if (document.hidden || time - last < 1000 / fps) return;
+
+      // A hidden window should resume near the frame it left.
+      if (scene && last) seconds += Math.min(time - last, 100) / 1000;
       last = time;
-      draw(time);
+      draw(scene ? seconds * 1000 : time);
     };
 
     const restart = () => {
       cancelAnimationFrame(raf);
-      readColors();
+      const makeScene = readColors();
       resize();
+      last = 0;
+
+      if (!canvas.clientWidth || !canvas.clientHeight) {
+        scene = undefined;
+        return;
+      }
+
+      scene = makeScene?.(
+        ctx,
+        canvas.clientWidth,
+        canvas.clientHeight,
+        variant,
+        colors,
+      );
+
       if (still()) draw(4000); else raf = requestAnimationFrame(loop);
     };
 
     const observer = new ResizeObserver(restart);
     observer.observe(canvas);
+
+    // The initial resize arrives after App applies the theme's CSS tokens.
     media.addEventListener("change", restart);
-    restart();
-    return () => { cancelAnimationFrame(raf); observer.disconnect(); media.removeEventListener("change", restart); };
+
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      media.removeEventListener("change", restart);
+    };
   }, [theme, animated, reduceMotion, variant]);
 
   return (
