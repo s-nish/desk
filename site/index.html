@@ -56,6 +56,7 @@
         <a href="#features">Features</a>
         <a href="#how">How it works</a>
         <a href="#faq">FAQ</a>
+        <a href="changelog.html">Changelog</a>
       </nav>
       <div class="nav-actions">
         <a class="icon-btn" href="https://github.com/s-nish/desk" aria-label="Desk on GitHub">
@@ -72,11 +73,12 @@
       </div>
     </div>
     <div class="mobile-menu glass" id="mobile-menu" hidden>
-      <a href="#new">New in 1.5</a>
+      <a href="#new">New in 2.0</a>
       <a href="#tour">Tour</a>
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
       <a href="#faq">FAQ</a>
+      <a href="changelog.html">Changelog</a>
       <a class="btn btn-primary" href="https://github.com/s-nish/desk/releases/latest/download/Desk.dmg">Download for macOS</a>
     </div>
   </header>
@@ -91,7 +93,11 @@
         <div class="flutes" aria-hidden="true"></div>
         <canvas class="pixels" data-pixels="full" aria-hidden="true"></canvas>
 
+        <div class="perch perch-l" aria-hidden="true"><div class="parade" data-parade="fox,axolotl" data-size="48"></div><svg class="cloud" viewBox="0 0 24 6" shape-rendering="crispEdges"><path fill="#ffe3ef" d="M2 0h20v1h1v1h1v2h-1v1H1V4H0V2h1V1h1z"/><path fill="#ffc6de" d="M1 4h22v1h-2v1h-5V5h-2v1H9V5H7v1H3V5H1z"/><path fill="#2b2333" d="M9 2h1v1H9zM14 2h1v1h-1zM11 3h2v1h-2z"/><path fill="#ff9fbe" d="M7 3h1v1H7zM16 3h1v1h-1z"/></svg></div>
+        <div class="perch perch-r" aria-hidden="true"><div class="parade" data-parade="panda,octopus" data-size="48"></div><svg class="cloud" viewBox="0 0 24 6" shape-rendering="crispEdges"><path fill="#ffe3ef" d="M2 0h20v1h1v1h1v2h-1v1H1V4H0V2h1V1h1z"/><path fill="#ffc6de" d="M1 4h22v1h-2v1h-5V5h-2v1H9V5H7v1H3V5H1z"/><path fill="#2b2333" d="M9 2h1v1H9zM14 2h1v1h-1zM11 3h2v1h-2z"/><path fill="#ff9fbe" d="M7 3h1v1H7zM16 3h1v1h-1z"/></svg></div>
+
         <div class="hero-copy">
+          <div class="parade parade-top" data-parade="fox,panda,octopus" aria-hidden="true"></div>
           <p class="eyebrow"><span class="dot"></span>Free for macOS · MIT licensed</p>
           <h1 class="display">Every agent.<br><em>One desk.</em></h1>
           <p class="lede">A calm workspace for Claude Code, Codex and friends. Projects, terminals, files, git and chat in one window, and the right account for every project.</p>
@@ -117,7 +123,7 @@
               </button>
             </div>
           </div>
-          <p class="meta mono">v1.5.0 · Apple silicon · macOS 12+</p>
+          <p class="meta mono">v2.0.0 · Apple silicon · macOS 12+</p>
         </div>
 
         <dl class="stats stats-l" aria-label="Desk at a glance">
@@ -125,11 +131,12 @@
           <div><dt>Any</dt><dd>accounts per tool</dd></div>
         </dl>
         <dl class="stats stats-r">
-          <div><dt>24</dt><dd>themes, 4 with pixels</dd></div>
+          <div><dt>31</dt><dd>themes, 10 with pixels</dd></div>
           <div><dt>0</dt><dd>tokens read or sent</dd></div>
         </dl>
 
-        <div class="hero-shot reveal">
+        <div class="hero-shot">
+          <div class="parade" data-parade="cat,bunny,penguin,frog,chick,axolotl" aria-hidden="true"></div>
           <figure class="frame">
             <div class="theme-swap">
               <img class="shot-dark" src="assets/shots/home-dark.png" width="1651" height="953" alt="Desk home screen in a dark theme: project cards with one-click Claude Code, Codex and Shell sessions, recent conversations, and usage rings in the sidebar." fetchpriority="high">
@@ -166,17 +173,78 @@
           <li class="glass"><svg class="logo" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M22.106 5.68L12.5.135a.998.998 0 00-.998 0L1.893 5.68a.84.84 0 00-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 00.998 0l9.608-5.547a.84.84 0 00.42-.727V6.407a.84.84 0 00-.42-.726zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 00-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514z"></path></svg>Cursor Agent</li>
           <li class="glass"><svg class="logo" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"></path></svg>Grok</li>
           <li class="glass"><svg class="logo" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 6H8v12h8V6zm4 16H4V2h16v20z"></path></svg>OpenCode</li>
+          <li class="glass"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.6 4.6c-1.5-.7-3.2 0-3.6 1.8L7.7 17.5c-.4 1.8-1.9 2.5-3.5 1.9M6.4 10.2h6.2M13.4 11.2l6 7.4M19.4 11.2l-6 7.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"></path></svg>fx</li>
           <li class="glass"><svg class="logo" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"></path></svg>GitHub</li>
         </ul>
       </div>
     </section>
 
-    <!-- ───────────── New in 1.5 ───────────── -->
+    <!-- ───────────── New in 2.0 ───────────── -->
     <section class="section" id="new">
       <header class="section-head reveal">
-        <p class="eyebrow"><span class="dot"></span>New in 1.5</p>
+        <p class="eyebrow"><span class="dot"></span>New in 2.0</p>
+        <h2 class="display">Say hi to<br><em>your crew.</em></h2>
+        <p class="lede">Tell one agent what you need. It plans the work, shares it with a crew of agents and reports back to you.</p>
+      </header>
+
+      <div class="crew-grid">
+        <!-- Crews -->
+        <article class="tile t-crew reveal">
+          <div class="tile-copy">
+            <p class="tile-kicker mono">Crews</p>
+            <h3>One lead. A whole crew.</h3>
+            <p>Choose the agent, account, model and effort for your lead, and for a coder and a reviewer if you like. Crew members that make changes each get their own worktree, and you can open any of their chats.</p>
+          </div>
+          <div class="crew-viz" aria-hidden="true">
+            <div class="cv-lead"><span class="pet-tile" data-pet="fox"></span><div><b>Add search, with tests</b><span>Two working, one done</span></div></div>
+            <ul>
+              <li><span class="cv-load"><i></i><i></i><i></i></span><b>search-ui</b><span>Coder</span></li>
+              <li><span class="cv-load"><i></i><i></i><i></i></span><b>search-review</b><span>Reviewer</span></li>
+              <li><span class="cv-done">✓</span><b>search-index</b><span>Coder</span></li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Permissions -->
+        <article class="tile t-perm reveal">
+          <div class="tile-copy">
+            <p class="tile-kicker mono">Permissions</p>
+            <h3>Set it once. It sticks.</h3>
+            <p>New Claude Code and Codex chats start with your last choice. Change it on the lead and its crew follows, while read-only members and untrusted folders stay protected.</p>
+          </div>
+          <div class="perm-viz" aria-hidden="true"><span>Ask first</span><span>Auto-edit</span><span class="on">Full access<b>✓</b></span></div>
+        </article>
+
+        <!-- Characters -->
+        <article class="tile t-pals reveal">
+          <div class="tile-copy">
+            <p class="tile-kicker mono">Pixel pals</p>
+            <h3>Give every crew a face.</h3>
+            <p>Twelve original characters, drawn pixel by pixel. They move while the crew works. Tap one to say hi.</p>
+          </div>
+          <div class="pals" data-pals></div>
+          <p class="pals-say mono" data-pals-say role="status"></p>
+        </article>
+      </div>
+
+      <p class="also reveal"><b>Also new:</b> a Home that starts work as you type, your X feed in a side panel, Christmas and New Year themes with Santa’s sleigh and fireworks on the chat box, the soft charcoal Carbon theme, Inter across the app, conversations that reopen where you left off, and a fix for garbled letters in long terminal output. <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> starts a crew.</p>
+
+      <nav class="still reveal" aria-label="Everything else in Desk">
+        <p>And everything you already love is still here:</p>
+        <a href="#anywhere">Notch, phone and sandboxes</a>
+        <a href="#tour">Terminals, files and git</a>
+        <a href="#features">Accounts, usage, chat and more</a>
+        <a href="#yours">Themes and settings</a>
+        <a class="all" href="changelog.html">Read the full changelog →</a>
+      </nav>
+    </section>
+
+    <!-- ───────────── Anywhere ───────────── -->
+    <section class="section" id="anywhere">
+      <header class="section-head reveal">
+        <p class="eyebrow"><span class="dot"></span>Away from your desk</p>
         <h2 class="display">Your agents,<br><em>wherever you are.</em></h2>
-        <p class="lede">Glance at the notch, answer from your phone, and let agents work in a <span class="modal-text">Modal</span> sandbox instead of on your Mac.</p>
+        <p class="lede">Glance at the notch, answer from your phone, and let agents work in a <span class="modal-text">Modal</span> or <b class="vercel-text">Vercel Sandbox</b> instead of on your Mac.</p>
       </header>
 
       <div class="news">
@@ -218,13 +286,14 @@
         <!-- Sandboxes -->
         <article class="tile t-sandbox reveal">
           <div class="tile-copy">
-            <p class="tile-kicker mono">Sandboxes · <span class="modal-text">Modal</span></p>
-            <h3>Let agents run in <span class="modal-text">Modal</span>.</h3>
-            <p>Start a chat in a <b class="modal-text">Modal</b> cloud sandbox, Docker Cloud, or Docker on this Mac. Desk syncs the project, forwards dev-server ports to localhost, and stops idle sandboxes.</p>
+            <p class="tile-kicker mono">Sandboxes · <span class="modal-text">Modal</span> · <span class="vercel-text">Vercel</span></p>
+            <h3>Let agents run in <span class="modal-text">Modal</span> or <span class="vercel-text">Vercel</span>.</h3>
+            <p>Start a chat in <b class="modal-text">Modal</b>, <b class="vercel-text">Vercel Sandbox</b>, Docker Cloud, or Docker on this Mac. Desk syncs the project, forwards dev-server ports to localhost, and stops idle sandboxes.</p>
           </div>
           <div class="sb-viz" aria-hidden="true">
             <div class="sb-list">
               <span class="sb-chip modal on"><svg class="sb-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17.5 7.6 6.5h4.3L6.3 17.5z"/><path d="M9.4 17.5 15 6.5h4.3l-5.6 11z" opacity=".75"/><path d="M12.6 6.5h4.3l5.1 11h-4.3z" opacity=".5"/></svg>Modal<i></i></span>
+              <span class="sb-chip vercel"><svg class="sb-mark vercel" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 22 20.5H2z"/></svg>Vercel Sandbox</span>
               <span class="sb-chip"><i></i>Docker Cloud</span>
               <span class="sb-chip"><i></i>Docker</span>
             </div>
@@ -233,7 +302,7 @@
         </article>
       </div>
 
-      <p class="also reveal"><b>Also new:</b> more than one window. <kbd>⌘</kbd><kbd>⇧</kbd><kbd>N</kbd> opens another Desk with its own projects and tabs, and settings stay in step.</p>
+      <p class="also reveal"><b>Need more room?</b> Open more than one window. <kbd>⌘</kbd><kbd>⇧</kbd><kbd>N</kbd> opens another Desk with its own projects and tabs, and settings stay in step.</p>
     </section>
 
     <!-- ───────────── Tour ───────────── -->
@@ -248,6 +317,7 @@
       <div class="tour reveal" data-tour>
         <div class="tabs glass" role="tablist" aria-label="Desk views">
           <button role="tab" id="t-term" aria-controls="p-term" aria-selected="true">Terminals</button>
+          <button role="tab" id="t-crew" aria-controls="p-crew" aria-selected="false" tabindex="-1">Crews</button>
           <button role="tab" id="t-files" aria-controls="p-files" aria-selected="false" tabindex="-1">Files</button>
           <button role="tab" id="t-git" aria-controls="p-git" aria-selected="false" tabindex="-1">Git</button>
           <button role="tab" id="t-web" aria-controls="p-web" aria-selected="false" tabindex="-1">Chat &amp; browser</button>
@@ -256,6 +326,10 @@
 
         <div class="tour-stage">
           <div class="tour-glow" aria-hidden="true"></div>
+          <div class="tour-panel" role="tabpanel" id="p-crew" aria-labelledby="t-crew" hidden>
+            <figure class="frame"><img src="assets/shots/crew.png" width="2160" height="1247" loading="lazy" alt="A crew in Desk: the lead's chat in the middle, the saved crew in the sidebar, and the Crew panel showing what each member is doing."></figure>
+            <p class="caption"><b>A crew at work.</b> Chat with the lead while the Crew panel shows who's working, waiting or done. Crews stay in the sidebar, ready to pick up again.</p>
+          </div>
           <div class="tour-panel" role="tabpanel" id="p-term" aria-labelledby="t-term">
             <figure class="frame"><img src="assets/shots/terminal-history.png" width="1651" height="953" loading="lazy" alt="Claude Code running in a Desk terminal tab, with every past conversation for the project in the History panel."></figure>
             <p class="caption"><b>Real terminals, real history.</b> Every Claude Code and Codex conversation for the project, one click from where you left it. 20,000 lines of scrollback that never yank you to the bottom.</p>
@@ -408,7 +482,7 @@
         <article class="tile t-themes reveal">
           <div class="tile-copy">
             <p class="tile-kicker mono">Themes</p>
-            <h3>24 themes. Four with pixels.</h3>
+            <h3>31 themes. Ten with pixels.</h3>
             <p>Try one. The pixels on this page follow along.</p>
           </div>
           <div class="swatches" role="radiogroup" aria-label="Preview a pixel theme">
@@ -440,7 +514,7 @@
       <div class="gallery">
         <figure class="shot-card reveal">
           <div class="shot-clip"><img src="assets/shots/settings-appearance.png" width="1602" height="1544" loading="lazy" alt="Desk Settings, Appearance: a grid of dark themes including Electric, Ember, Aurora and Onyx."></div>
-          <figcaption><b>Appearance</b><span>24 app themes, dark and light.</span></figcaption>
+          <figcaption><b>Appearance</b><span>31 app themes, dark and light.</span></figcaption>
         </figure>
         <figure class="shot-card reveal">
           <div class="shot-clip"><img src="assets/shots/settings-terminal.png" width="1618" height="1534" loading="lazy" alt="Desk Settings, Terminal: a live preview above terminal colour themes such as Monochrome, Tokyo Night and Dracula."></div>
@@ -475,6 +549,7 @@
           <p class="float-title"><span class="dot"></span>Shortcuts</p>
           <dl>
             <div><dt><kbd>⌘</kbd><kbd>⇧</kbd><kbd>P</kbd></dt><dd>Command palette</dd></div>
+            <div><dt><kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd></dt><dd>New crew</dd></div>
             <div><dt><kbd>⌘</kbd><kbd>T</kbd></dt><dd>New Claude Code tab</dd></div>
             <div><dt><kbd>⌘</kbd><kbd>⇧</kbd><kbd>F</kbd></dt><dd>Search &amp; replace</dd></div>
             <div><dt><kbd>⌘</kbd><kbd>\</kbd></dt><dd>Split panes</dd></div>
@@ -504,6 +579,10 @@
           <p>Yes. Desk runs the command-line tools you already use, like <code>claude</code> and <code>codex</code>, so install and sign in to them the usual way. Desk then picks the right account for each project.</p>
         </details>
         <details>
+          <summary>What does a crew need?</summary>
+          <p>The agents you want in it, installed and signed in, and a project you trust. Crews that make changes also need a Git repository with at least one commit. Read-only crews work in any trusted folder. Crews run on your own accounts, so they count towards your usual limits, and you can choose how many members work at once.</p>
+        </details>
+        <details>
           <summary>Can Desk see my tokens?</summary>
           <p>No. An account is a config folder, and Desk only sets the folder path for each terminal. To show which email is signed in, it reads that one field locally. Tokens are never read or sent. The one exception is a token you choose to paste into Settings ▸ Sandboxes so an agent can sign in inside a sandbox: Desk keeps it in a file only you can read and sends it only to that sandbox.</p>
         </details>
@@ -524,6 +603,7 @@
         <div class="aura" aria-hidden="true"><span class="blob c1"></span><span class="blob c2"></span></div>
         <div class="flutes" aria-hidden="true"></div>
         <canvas class="pixels" data-pixels="strip" aria-hidden="true"></canvas>
+        <div class="parade" data-parade="panda,fox,octopus,pup,robot,ghost" aria-hidden="true"></div>
         <div class="cta-copy">
           <h2 class="display">Keep the context.<br><em>Ship the next thing.</em></h2>
           <div class="ctas">
@@ -551,14 +631,14 @@
             <span data-theme-label>Theme</span>
           </button>
           <button class="pill-toggle" type="button" data-motion-toggle aria-pressed="true">
-            <span class="sw" aria-hidden="true"></span><span>Pixel animation</span>
+            <span class="sw" aria-hidden="true"></span><span>Animation</span>
           </button>
         </div>
       </div>
       <nav class="footer-cols" aria-label="Footer">
         <div>
           <p class="col-title mono">Product</p>
-          <a href="#new">New in 1.5</a>
+          <a href="#new">New in 2.0</a>
           <a href="#tour">Tour</a>
           <a href="#features">Features</a>
           <a href="#how">How it works</a>
@@ -567,6 +647,7 @@
         <div>
           <p class="col-title mono">Project</p>
           <a href="https://github.com/s-nish/desk">GitHub</a>
+          <a href="changelog.html">Changelog</a>
           <a href="https://github.com/s-nish/desk/releases">Releases</a>
           <a href="https://github.com/s-nish/desk/issues">Report an issue</a>
           <a href="https://github.com/s-nish/desk#readme">Docs</a>
@@ -583,16 +664,18 @@
     </div>
 
     <div class="wordmark" aria-hidden="true">
+      <div class="parade" data-parade="chick,cat,ghost,bunny"></div>
       <canvas class="pixels" data-pixels="strip"></canvas>
       <div class="wordmark-mark"></div>
     </div>
 
     <div class="footer-bottom">
-      <p>© 2026 Desk. Released under the MIT License. Claude, Codex, Gemini, Cursor, Grok, OpenCode and GitHub are trademarks of their owners. Desk is independent and not affiliated with them.</p>
+      <p>© 2026 Desk. Released under the MIT License. Claude, Codex, Gemini, Cursor, Grok, OpenCode, fx and GitHub are trademarks of their owners. Desk is independent and not affiliated with them.</p>
       <p class="mono status"><span class="dot live"></span>Made on a Mac, in the terminal.</p>
     </div>
   </footer>
 
+  <script src="pets.js" defer></script>
   <script src="main.js" defer></script>
 </body>
 </html>
