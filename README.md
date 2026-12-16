@@ -9,7 +9,7 @@
 A calm macOS workspace for Claude Code, Codex and friends.<br>
 Projects, terminals, files, git and chat in one window, and the right account for every project.
 
-[**Download for macOS**](https://github.com/s-nish/desk/releases/latest/download/Desk.dmg) · [Website](https://github.com/s-nish/desk/tree/main/site) · [Report an issue](https://github.com/s-nish/desk/issues)
+[**Download Desk 2.0 for macOS**](https://github.com/s-nish/desk/releases/latest/download/Desk.dmg) · [Release notes](https://github.com/s-nish/desk/releases/tag/v2.0.0) · [Website](https://github.com/s-nish/desk/tree/main/site) · [Report an issue](https://github.com/s-nish/desk/issues)
 
 ![macOS 12+](https://img.shields.io/badge/macOS-12%2B-0297DE?style=flat-square&logo=apple&logoColor=white)
 ![Apple silicon](https://img.shields.io/badge/Apple%20silicon-arm64-0297DE?style=flat-square)
@@ -22,7 +22,7 @@ Projects, terminals, files, git and chat in one window, and the right account fo
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="site/assets/shots/home-light.png">
-  <img src="site/assets/shots/home-dark.png" alt="Desk's Home screen: projects with one-click Claude Code, Codex and Shell sessions, recent conversations, and usage rings in the sidebar." width="100%">
+  <img src="site/assets/shots/home-dark.png" alt="Desk's Home screen: a prompt that starts work in any project, a live crew that needs you, projects with one-click Claude Code, Codex and Shell sessions, recent conversations, and usage rings in the sidebar." width="100%">
 </picture>
 
 <sub>The screenshot follows your GitHub theme. Switch between light and dark to see both.</sub>
@@ -51,9 +51,25 @@ Desk runs the command-line tools you already have installed and signed in. It ne
 ## New in 2.0: say hi to your crew
 
 <p align="center">
-  <img src="site/assets/shots/crew.png" alt="A crew at work in Desk: the lead's chat, the saved crew in the sidebar and the Crew panel." width="100%">
-  <br><sub>The lead's chat in the middle, with the Crew panel on the right.</sub>
+  <img src="site/assets/shots/crew.png" alt="A crew at work in Desk: the lead's chat, the saved crew in the sidebar and the Crew panel with its timeline." width="100%">
+  <br><sub>The lead's chat in the middle, the crew in the sidebar, and the Crew panel on the right.</sub>
 </p>
+
+<table>
+  <tr>
+    <td width="46%"><img src="site/assets/shots/crew-timeline.png" alt="The crew timeline: the lead's turns on top, then Mochi, Biscuit and Pixel as bars over 14 minutes, with Pixel waiting on you."></td>
+    <td>
+      <h3>Watch the crew work</h3>
+      <p>Every message you send the lead starts a <b>run</b> on the timeline: the lead's turns on top, each member on its own row, time running left to right.</p>
+      <ul>
+        <li>Bars show who's <b>working</b>, <b>done</b> or <b>waiting on you</b></li>
+        <li>Diamonds mark follow-ups the lead sent a member</li>
+        <li>Hover a bar for its task and timing; click to peek at that member's chat</li>
+        <li>Zoom in and out; long quiet gaps are squeezed so a whole afternoon fits</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
 |  |  |
 | --- | --- |
